@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/generated/
+
+.DS_Store
+.env
+
+src/generated/gallery-data.ts
+tsconfig.tsbuildinfo

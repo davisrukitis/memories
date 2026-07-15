@@ -1,0 +1,535 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { glob } from 'tinyglobby';
+import exifr from 'exifr';
+import sharp from 'sharp';
+
+const root = process.cwd();
+const contentDir = path.join(root, 'public', 'content', 'galleries');
+const generatedDir = path.join(root, 'public', 'generated');
+const outputFile = path.join(root, 'src', 'generated', 'gallery-data.ts');
+const geocodeCacheFile = path.join(root, 'public', 'content', 'geocoding-cache.json');
+const geocodingEnabled = process.env.GALLERY_GEOCODE !== '0';
+const nominatimEndpoint = 'https://nominatim.openstreetmap.org/search';
+const nominatimUserAgent = process.env.GALLERY_GEOCODER_USER_AGENT ?? 'rukitis-photo-archive/1.0 (+https://gallery.rukitis.com)';
+const supported = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tif', 'tiff', 'heic', 'heif'];
+
+type Value = string | number | null | undefined;
+
+type PhotoMetadataInput = {
+  alt?: string;
+  caption?: string;
+  location?: string;
+  country?: string;
+  takenOn?: string;
+  camera?: string;
+  lens?: string;
+  film?: string;
+  scanner?: string;
+  focalLength?: Value;
+  aperture?: Value;
+  shutterSpeed?: Value;
+  iso?: Value;
+  latitude?: Value;
+  longitude?: Value;
+  altitude?: Value;
+};
+
+type GalleryConfig = {
+  title?: string;
+  description?: string;
+  cover?: string;
+  date?: string;
+  location?: string;
+  country?: string;
+  featured?: boolean;
+  defaults?: PhotoMetadataInput;
+};
+
+type PhotosConfig = Record<string, PhotoMetadataInput>;
+
+type ParsedExif = Record<string, unknown> | null;
+type CoordinateSource = 'exif' | 'json' | 'geocoded';
+type GeocodeCacheEntry = {
+  latitude: number;
+  longitude: number;
+  displayName?: string;
+  resolvedAt: string;
+};
+type GeocodeCache = Record<string, GeocodeCacheEntry>;
+
+const titleize = (slug: string) =>
+  slug
+    .split(/[-_]/g)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+
+const normalizeSlash = (value: string) => value.replace(/\\/g, '/');
+
+async function readJson<T>(file: string, fallback: T): Promise<T> {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8')) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+const safeStat = async (file: string) => {
+  try {
+    return await fs.stat(file);
+  } catch {
+    return null;
+  }
+};
+
+const hasValue = (value: unknown) => value !== undefined && value !== null && value !== '';
+
+
+function rgbToHex(r: number, g: number, b: number) {
+  return `#${[r, g, b].map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function rgbDistance(a: [number, number, number], b: [number, number, number]) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+async function extractPalette(file: string): Promise<string[]> {
+  const { data, info } = await sharp(file)
+    .rotate()
+    .resize(48, 48, { fit: 'cover', position: 'attention' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const channels = info.channels;
+  const buckets = new Map<string, { count: number; r: number; g: number; b: number }>();
+
+  for (let i = 0; i < data.length; i += channels) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const qR = Math.round(r / 24) * 24;
+    const qG = Math.round(g / 24) * 24;
+    const qB = Math.round(b / 24) * 24;
+    const key = `${qR}:${qG}:${qB}`;
+    const current = buckets.get(key);
+
+    if (current) {
+      current.count += 1;
+      current.r += r;
+      current.g += g;
+      current.b += b;
+    } else {
+      buckets.set(key, { count: 1, r, g, b });
+    }
+  }
+
+  const candidates = [...buckets.values()]
+    .sort((a, b) => b.count - a.count)
+    .map((bucket) => [bucket.r / bucket.count, bucket.g / bucket.count, bucket.b / bucket.count] as [number, number, number]);
+
+  const selected: Array<[number, number, number]> = [];
+  for (const candidate of candidates) {
+    if (selected.every((color) => rgbDistance(color, candidate) >= 46)) selected.push(candidate);
+    if (selected.length === 4) break;
+  }
+
+  if (selected.length === 0 && candidates[0]) selected.push(candidates[0]);
+  return selected.map((color) => rgbToHex(color[0], color[1], color[2]));
+}
+
+function cleanString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  return String(value).trim() || undefined;
+}
+
+function cleanNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const direct = Number(value.trim());
+    if (Number.isFinite(direct)) return direct;
+
+    const dms = value.match(/(-?\d+(?:\.\d+)?)\D+(\d+(?:\.\d+)?)?\D*(\d+(?:\.\d+)?)?\D*([NSEW])?/i);
+    if (dms) {
+      const degrees = Number(dms[1]);
+      const minutes = Number(dms[2] || 0);
+      const seconds = Number(dms[3] || 0);
+      const sign = /[SW]/i.test(dms[4] || '') || degrees < 0 ? -1 : 1;
+      return sign * (Math.abs(degrees) + minutes / 60 + seconds / 3600);
+    }
+  }
+  return undefined;
+}
+
+function dateToIso(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  if (value instanceof Date && !Number.isNaN(value.valueOf())) {
+    return value.toISOString().slice(0, 10);
+  }
+  const raw = String(value).trim();
+  if (!raw) return undefined;
+  const direct = raw.match(/^(\d{4})[-/:](\d{1,2})[-/:](\d{1,2})/);
+  if (direct) {
+    return `${direct[1]}-${direct[2].padStart(2, '0')}-${direct[3].padStart(2, '0')}`;
+  }
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.valueOf()) ? raw : parsed.toISOString().slice(0, 10);
+}
+
+function shutterToString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  if (typeof value === 'string') return value.trim() || undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  if (n < 1) return `1/${Math.round(1 / n)}`;
+  return Number.isInteger(n) ? `${n}s` : `${Number(n.toFixed(2))}s`;
+}
+
+function apertureToString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  if (typeof value === 'string') return value.trim().replace(/^(?:f|ƒ)\s*\/?\s*/i, '') || undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Number(n.toFixed(2))) : undefined;
+}
+
+function focalToString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  if (typeof value === 'string') return value.trim().replace(/\s*mm$/i, '') || undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Number(n.toFixed(1))) : undefined;
+}
+
+function isoToString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  const n = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isFinite(n) ? String(Math.round(n)) : cleanString(value);
+}
+
+function altitudeToString(value: unknown): string | undefined {
+  if (!hasValue(value)) return undefined;
+  if (typeof value === 'string') return value.trim().replace(/\s*m$/i, '') || undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? String(Number(n.toFixed(2))) : undefined;
+}
+
+function exifMetadata(exif: ParsedExif): PhotoMetadataInput {
+  if (!exif) return {};
+  const make = cleanString(exif.Make);
+  const model = cleanString(exif.Model);
+  const camera = model && make && model.toLowerCase().startsWith(make.toLowerCase())
+    ? model
+    : ([make, model].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim() || undefined);
+
+  return {
+    takenOn: dateToIso(exif.DateTimeOriginal ?? exif.CreateDate ?? exif.ModifyDate),
+    camera,
+    lens: cleanString(exif.LensModel ?? exif.Lens),
+    focalLength: focalToString(exif.FocalLength ?? exif.FocalLengthIn35mmFormat),
+    aperture: apertureToString(exif.FNumber ?? exif.ApertureValue),
+    shutterSpeed: shutterToString(exif.ExposureTime),
+    iso: isoToString(exif.ISO ?? exif.ISOSpeedRatings),
+    latitude: cleanNumber(exif.latitude ?? exif.GPSLatitude),
+    longitude: cleanNumber(exif.longitude ?? exif.GPSLongitude),
+    altitude: altitudeToString(exif.GPSAltitude)
+  };
+}
+
+function mergeMetadata(...sources: Array<PhotoMetadataInput | undefined>): PhotoMetadataInput {
+  return Object.assign({}, ...sources.filter(Boolean));
+}
+
+function serializeMetadata(input: PhotoMetadataInput) {
+  const metadata = {
+    alt: cleanString(input.alt),
+    caption: cleanString(input.caption),
+    location: cleanString(input.location),
+    country: cleanString(input.country),
+    takenOn: dateToIso(input.takenOn),
+    camera: cleanString(input.camera),
+    lens: cleanString(input.lens),
+    film: cleanString(input.film),
+    scanner: cleanString(input.scanner),
+    focalLength: focalToString(input.focalLength),
+    aperture: apertureToString(input.aperture),
+    shutterSpeed: shutterToString(input.shutterSpeed),
+    iso: isoToString(input.iso),
+    latitude: cleanNumber(input.latitude),
+    longitude: cleanNumber(input.longitude),
+    altitude: altitudeToString(input.altitude)
+  };
+
+  return Object.fromEntries(Object.entries(metadata).filter(([, value]) => hasValue(value)));
+}
+
+async function parseExif(file: string): Promise<ParsedExif> {
+  try {
+    return await exifr.parse(file, {
+      tiff: true,
+      exif: true,
+      gps: true,
+      xmp: false,
+      icc: false,
+      iptc: false,
+      jfif: false,
+      ihdr: false,
+      translateKeys: true,
+      translateValues: true,
+      reviveValues: true,
+      sanitize: true,
+      mergeOutput: true
+    }) as ParsedExif;
+  } catch {
+    return null;
+  }
+}
+
+const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+let lastGeocodeRequestAt = 0;
+const geocodeFailures = new Set<string>();
+
+function geocodeKey(location?: string, country?: string) {
+  return [location, country]
+    .filter(Boolean)
+    .join(', ')
+    .trim()
+    .toLocaleLowerCase('en-US');
+}
+
+async function saveGeocodeCache(cache: GeocodeCache) {
+  await fs.mkdir(path.dirname(geocodeCacheFile), { recursive: true });
+  await fs.writeFile(geocodeCacheFile, `${JSON.stringify(cache, null, 2)}\n`);
+}
+
+async function geocodeLocation(
+  location: string | undefined,
+  country: string | undefined,
+  cache: GeocodeCache
+): Promise<GeocodeCacheEntry | undefined> {
+  const query = [location, country].filter(Boolean).join(', ').trim();
+  const key = geocodeKey(location, country);
+  if (!query || !key) return undefined;
+  if (cache[key]) return cache[key];
+  if (geocodeFailures.has(key) || !geocodingEnabled) return undefined;
+
+  const elapsed = Date.now() - lastGeocodeRequestAt;
+  if (elapsed < 1100) await wait(1100 - elapsed);
+
+  const params = new URLSearchParams({
+    q: query,
+    format: 'jsonv2',
+    limit: '1'
+  });
+  const email = process.env.NOMINATIM_EMAIL?.trim();
+  if (email) params.set('email', email);
+
+  try {
+    const response = await fetch(`${nominatimEndpoint}?${params.toString()}`, {
+      headers: {
+        Accept: 'application/json',
+        'Accept-Language': 'en',
+        'User-Agent': nominatimUserAgent
+      }
+    });
+    lastGeocodeRequestAt = Date.now();
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const results = await response.json() as Array<{ lat?: string; lon?: string; display_name?: string }>;
+    const first = results[0];
+    const latitude = cleanNumber(first?.lat);
+    const longitude = cleanNumber(first?.lon);
+    if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+      geocodeFailures.add(key);
+      console.warn(`No geocoding result for "${query}"; globe will stay hidden for that location.`);
+      return undefined;
+    }
+
+    const resolved: GeocodeCacheEntry = {
+      latitude,
+      longitude,
+      displayName: cleanString(first.display_name),
+      resolvedAt: new Date().toISOString()
+    };
+    cache[key] = resolved;
+    await saveGeocodeCache(cache);
+    console.log(`Geocoded ${query} → ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+    return resolved;
+  } catch (error) {
+    geocodeFailures.add(key);
+    console.warn(`Could not geocode "${query}"; globe will stay hidden until a later build.`, error);
+    return undefined;
+  }
+}
+
+async function ensureDerivative(sourceFile: string, outputFilePath: string, width: number, height: number) {
+  const sourceStat = await fs.stat(sourceFile);
+  const outputStat = await safeStat(outputFilePath);
+  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
+
+  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
+  await sharp(sourceFile)
+    .rotate()
+    .resize(width, height, { fit: 'cover', position: 'attention', withoutEnlargement: false })
+    .webp({ quality: 80, effort: 4, smartSubsample: true })
+    .toFile(outputFilePath);
+}
+
+async function ensurePreview(sourceFile: string, outputFilePath: string) {
+  const sourceStat = await fs.stat(sourceFile);
+  const outputStat = await safeStat(outputFilePath);
+  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
+
+  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
+  await sharp(sourceFile)
+    .rotate()
+    .resize(960, 960, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 68, effort: 4, smartSubsample: true })
+    .toFile(outputFilePath);
+}
+
+async function ensureWebFull(sourceFile: string, outputFilePath: string) {
+  const sourceStat = await fs.stat(sourceFile);
+  const outputStat = await safeStat(outputFilePath);
+  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
+
+  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
+  await sharp(sourceFile)
+    .rotate()
+    .resize(3200, 3200, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: 88, effort: 4, smartSubsample: true })
+    .toFile(outputFilePath);
+}
+
+async function imageInfo(file: string) {
+  const info = await sharp(file).metadata();
+  const rotated = info.orientation && info.orientation >= 5 && info.orientation <= 8;
+  return {
+    width: rotated ? info.height : info.width,
+    height: rotated ? info.width : info.height
+  };
+}
+
+async function main() {
+  await fs.mkdir(path.dirname(outputFile), { recursive: true });
+  await fs.mkdir(contentDir, { recursive: true });
+  await fs.mkdir(generatedDir, { recursive: true });
+
+  const entries = await fs.readdir(contentDir, { withFileTypes: true });
+  const geocodeCache = await readJson<GeocodeCache>(geocodeCacheFile, {});
+  const galleries = [];
+
+  for (const entry of entries.filter((item) => item.isDirectory())) {
+    const slug = entry.name;
+    const galleryDir = path.join(contentDir, slug);
+    const config = await readJson<GalleryConfig>(path.join(galleryDir, 'gallery.json'), {});
+    const photosConfig = await readJson<PhotosConfig>(path.join(galleryDir, 'photos.json'), {});
+    const files = await glob(`**/*.{${supported.join(',')}}`, {
+      cwd: galleryDir,
+      onlyFiles: true,
+      caseSensitiveMatch: false,
+      dot: false
+    });
+
+    const photos = [];
+    for (const relativeFile of files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+      const absoluteFile = path.join(galleryDir, relativeFile);
+      const stat = await safeStat(absoluteFile);
+      if (!stat) continue;
+
+      const ext = path.extname(relativeFile).toLowerCase();
+      const baseName = path.basename(relativeFile, ext);
+      const sidecar = await readJson<PhotoMetadataInput>(`${absoluteFile}.json`, {});
+      const parsedExif = exifMetadata(await parseExif(absoluteFile));
+      const manual = photosConfig[normalizeSlash(relativeFile)] ?? photosConfig[path.basename(relativeFile)] ?? {};
+      const jsonMetadata = mergeMetadata(config.defaults, manual, sidecar);
+      const metadata = serializeMetadata(mergeMetadata(config.defaults, parsedExif, manual, sidecar)) as ReturnType<typeof serializeMetadata> & {
+        coordinateSource?: CoordinateSource;
+      };
+
+      const exifLatitude = cleanNumber(parsedExif.latitude);
+      const exifLongitude = cleanNumber(parsedExif.longitude);
+      const jsonLatitude = cleanNumber(jsonMetadata.latitude);
+      const jsonLongitude = cleanNumber(jsonMetadata.longitude);
+
+      if (typeof exifLatitude === 'number' && typeof exifLongitude === 'number') {
+        metadata.latitude = exifLatitude;
+        metadata.longitude = exifLongitude;
+        metadata.coordinateSource = 'exif';
+      } else if (typeof jsonLatitude === 'number' && typeof jsonLongitude === 'number') {
+        metadata.latitude = jsonLatitude;
+        metadata.longitude = jsonLongitude;
+        metadata.coordinateSource = 'json';
+      } else {
+        delete metadata.latitude;
+        delete metadata.longitude;
+        const resolved = await geocodeLocation(cleanString(metadata.location), cleanString(metadata.country), geocodeCache);
+        if (resolved) {
+          metadata.latitude = resolved.latitude;
+          metadata.longitude = resolved.longitude;
+          metadata.coordinateSource = 'geocoded';
+        }
+      }
+
+      const safeRelativeBase = normalizeSlash(path.join(slug, relativeFile.replace(new RegExp(`${ext}$`, 'i'), '')));
+      const thumbRelative = `generated/thumbs/${safeRelativeBase}.webp`;
+      const thumbAbsolute = path.join(root, 'public', thumbRelative);
+      await ensureDerivative(absoluteFile, thumbAbsolute, 320, 320);
+      const palette = await extractPalette(thumbAbsolute);
+      const dominantColor = palette[0] ?? '#dfe8ff';
+
+      const previewRelative = `generated/previews/${safeRelativeBase}.webp`;
+      const previewAbsolute = path.join(root, 'public', previewRelative);
+      await ensurePreview(absoluteFile, previewAbsolute);
+
+      const fullRelative = `generated/full/${safeRelativeBase}.webp`;
+      const fullAbsolute = path.join(root, 'public', fullRelative);
+      await ensureWebFull(absoluteFile, fullAbsolute);
+
+      const src = fullRelative;
+      const dimensions = await imageInfo(fullAbsolute);
+      photos.push({
+        id: normalizeSlash(`${slug}/${relativeFile}`),
+        gallery: slug,
+        src,
+        thumbSrc: thumbRelative,
+        previewSrc: previewRelative,
+        dominantColor,
+        palette,
+        alt: metadata.alt ?? titleize(baseName),
+        width: dimensions.width ?? 1600,
+        height: dimensions.height ?? 1200,
+        createdAt: stat.mtime.toISOString(),
+        metadata,
+        year: metadata.takenOn ? String(metadata.takenOn).slice(0, 4) : ''
+      });
+    }
+
+    galleries.push({
+      slug,
+      title: config.title ?? titleize(slug),
+      description: config.description ?? '',
+      cover: config.cover ? `content/galleries/${slug}/${config.cover}` : photos[0]?.src ?? '',
+      date: config.date ?? '',
+      location: config.location ?? '',
+      country: config.country ?? '',
+      featured: config.featured ?? false,
+      photos
+    });
+  }
+
+  galleries.sort((a, b) => Number(b.featured) - Number(a.featured) || a.title.localeCompare(b.title));
+  const allPhotos = galleries.flatMap((gallery) => gallery.photos.map((photo) => ({ ...photo, galleryTitle: gallery.title })));
+
+  const source = `// This file is generated by scripts/generate-gallery.ts. Do not edit manually.\n\nexport type PhotoMetadata = {\n  alt?: string;\n  caption?: string;\n  location?: string;\n  country?: string;\n  takenOn?: string;\n  camera?: string;\n  lens?: string;\n  film?: string;\n  scanner?: string;\n  focalLength?: string;\n  aperture?: string;\n  shutterSpeed?: string;\n  iso?: string;\n  latitude?: number;\n  longitude?: number;\n  altitude?: string;\n  coordinateSource?: 'exif' | 'json' | 'geocoded';\n};\n\nexport type Photo = {\n  id: string;\n  gallery: string;\n  galleryTitle?: string;\n  src: string;\n  thumbSrc: string;\n  previewSrc: string;\n  dominantColor: string;\n  palette: string[];\n  alt: string;\n  width: number;\n  height: number;\n  createdAt: string;\n  metadata: PhotoMetadata;\n  year: string;\n};\n\nexport type Gallery = {\n  slug: string;\n  title: string;\n  description: string;\n  cover: string;\n  date: string;\n  location: string;\n  country: string;\n  featured: boolean;\n  photos: Photo[];\n};\n\nexport const galleries = ${JSON.stringify(galleries, null, 2)} satisfies Gallery[];\nexport const allPhotos = ${JSON.stringify(allPhotos, null, 2)} satisfies Photo[];\n`;
+
+  await fs.writeFile(outputFile, source);
+  console.log(`Generated ${galleries.length} galleries and ${allPhotos.length} photos.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

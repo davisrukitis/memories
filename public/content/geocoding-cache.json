@@ -1,0 +1,86 @@
+{
+  "riga, latvia": {
+    "latitude": 56.9496,
+    "longitude": 24.1052,
+    "displayName": "Riga, Latvia",
+    "resolvedAt": "2026-07-15T00:00:00.000Z"
+  },
+  "sigulda, latvia": {
+    "latitude": 57.1540561,
+    "longitude": 24.8567141,
+    "displayName": "Sigulda, Siguldas novads, LV-2150, Latvia",
+    "resolvedAt": "2026-07-15T12:11:53.687Z"
+  },
+  "villa san giovanni, italy": {
+    "latitude": 38.2180591,
+    "longitude": 15.638486,
+    "displayName": "Villa San Giovanni, Reggio Calabria, Calabria, 89018, Italy",
+    "resolvedAt": "2026-07-15T12:11:55.035Z"
+  },
+  "palermo, italy": {
+    "latitude": 38.1112268,
+    "longitude": 13.3524434,
+    "displayName": "Palermo, Sicily, Italy",
+    "resolvedAt": "2026-07-15T12:11:56.423Z"
+  },
+  "bologna, italy": {
+    "latitude": 44.4938203,
+    "longitude": 11.3426327,
+    "displayName": "Bologna, Emilia-Romagna, Italy",
+    "resolvedAt": "2026-07-15T12:11:57.820Z"
+  },
+  "rīga, latvia": {
+    "latitude": 56.9493977,
+    "longitude": 24.1051846,
+    "displayName": "Riga, Latvia",
+    "resolvedAt": "2026-07-15T12:11:59.374Z"
+  },
+  "cēsis, latvia": {
+    "latitude": 57.3131712,
+    "longitude": 25.2748551,
+    "displayName": "Cēsis, Cēsu novads, LV-4101, Latvia",
+    "resolvedAt": "2026-07-15T12:12:01.150Z"
+  },
+  "ērgļi, latvia": {
+    "latitude": 56.8962277,
+    "longitude": 25.6398822,
+    "displayName": "Ergli, Ērgļu pagasts, Madona Municipality, LV-4840, Latvia",
+    "resolvedAt": "2026-07-15T12:12:03.038Z"
+  },
+  "kalngale, latvia": {
+    "latitude": 57.0807269,
+    "longitude": 24.1641084,
+    "displayName": "Kalngale, Carnikavas pagasts, Ādažu novads, LV-1023, Latvia",
+    "resolvedAt": "2026-07-15T12:12:04.228Z"
+  },
+  "vecāķi, latvia": {
+    "latitude": 57.0750369,
+    "longitude": 24.1037129,
+    "displayName": "Vecāķi, Vecmīlgrāvja apkaime, Riga, LV-1030, Latvia",
+    "resolvedAt": "2026-07-15T12:12:05.590Z"
+  },
+  "vilnius, lithuania": {
+    "latitude": 54.6870458,
+    "longitude": 25.2829111,
+    "displayName": "Vilnius, Vilnius city municipality, Vilnius County, Lithuania",
+    "resolvedAt": "2026-07-15T12:12:06.901Z"
+  },
+  "valmiera, latvia": {
+    "latitude": 57.5389148,
+    "longitude": 25.4261688,
+    "displayName": "Valmiera, Valmieras novads, Latvia",
+    "resolvedAt": "2026-07-15T12:12:08.303Z"
+  },
+  "berlin, germany": {
+    "latitude": 52.5173885,
+    "longitude": 13.3951309,
+    "displayName": "Berlin, Germany",
+    "resolvedAt": "2026-07-15T12:12:09.765Z"
+  },
+  "pattaya city, thailand": {
+    "latitude": 12.9366924,
+    "longitude": 100.8865002,
+    "displayName": "Pattaya City, Nong Pla Lai, Bang Lamung District, Chon Buri Province, Thailand",
+    "resolvedAt": "2026-07-15T12:12:11.114Z"
+  }
+}
