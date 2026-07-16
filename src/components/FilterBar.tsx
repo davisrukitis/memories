@@ -25,6 +25,15 @@ function readValue(photo: Photo, key: FilterKey) {
   return photo.metadata[key] ?? '';
 }
 
+function matchesFiltersExcept(photo: Photo, filters: FilterState, ignoredKey: FilterKey) {
+  return keys.every((key) => {
+    if (key === ignoredKey) return true;
+    const selected = filters[key];
+    if (!selected) return true;
+    return readValue(photo, key) === selected;
+  });
+}
+
 export const emptyFilters: FilterState = {
   camera: '',
   lens: '',
@@ -37,19 +46,31 @@ export function FilterBar({ photos, value, onChange }: FilterBarProps) {
   const panel = useRef<HTMLDivElement>(null);
   const [openKey, setOpenKey] = useState<FilterKey | null>(null);
 
-  const options = useMemo(() => Object.fromEntries(keys.map((key) => {
+  // Each facet is calculated against all currently selected filters except itself.
+  // This means every visible option is guaranteed to leave at least one photograph.
+  const facets = useMemo(() => Object.fromEntries(keys.map((key) => {
+    const matchingWithoutThisFacet = photos.filter((photo) => matchesFiltersExcept(photo, value, key));
     const counts = new Map<string, number>();
-    for (const photo of photos) {
+
+    for (const photo of matchingWithoutThisFacet) {
       const item = readValue(photo, key);
       if (!item) continue;
       counts.set(item, (counts.get(item) ?? 0) + 1);
     }
-    const sorted = [...counts.entries()].sort((a, b) => {
+
+    const options = [...counts.entries()].sort((a, b) => {
       if (key === 'year') return b[0].localeCompare(a[0]);
       return a[0].localeCompare(b[0]);
     });
-    return [key, sorted];
-  })) as Record<FilterKey, Array<[string, number]>>, [photos]);
+
+    return [key, {
+      allCount: matchingWithoutThisFacet.length,
+      options
+    }];
+  })) as Record<FilterKey, {
+    allCount: number;
+    options: Array<[string, number]>;
+  }>, [photos, value]);
 
   const activeCount = keys.filter((key) => Boolean(value[key])).length;
 
@@ -92,9 +113,9 @@ export function FilterBar({ photos, value, onChange }: FilterBarProps) {
             onClick={() => choose(openKey, '')}
           >
             <span>All</span>
-            <span>{photos.length}</span>
+            <span>{facets[openKey].allCount}</span>
           </button>
-          {options[openKey].map(([option, count]) => (
+          {facets[openKey].options.map(([option, count]) => (
             <button
               type="button"
               key={option}
@@ -105,13 +126,13 @@ export function FilterBar({ photos, value, onChange }: FilterBarProps) {
               <span>{count}</span>
             </button>
           ))}
-          {options[openKey].length === 0 ? <p className="filter-empty">No metadata yet.</p> : null}
+          {facets[openKey].options.length === 0 ? <p className="filter-empty">No compatible metadata.</p> : null}
         </div>
       ) : null}
 
       <div className="filter-bar">
         {keys.map((key) => {
-          const disabled = options[key].length === 0;
+          const disabled = facets[key].options.length === 0 && !value[key];
           return (
             <button
               type="button"

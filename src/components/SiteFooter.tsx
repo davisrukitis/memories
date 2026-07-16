@@ -44,30 +44,31 @@ function MailIcon() {
   );
 }
 
-function TiltLogoTile() {
+function TiltPortraitTile() {
   const root = useRef<HTMLElement>(null);
 
   useGSAP(() => {
     const tile = root.current;
     const surface = tile?.querySelector<HTMLElement>('.site-footer-logo-surface');
+    const portrait = tile?.querySelector<HTMLImageElement>('.site-footer-logo-background');
     const logo = tile?.querySelector<HTMLImageElement>('.site-footer-logo-mark');
-    const glow = tile?.querySelector<HTMLElement>('.site-footer-logo-glow');
-    if (!tile || !surface || !logo || !glow) return;
+    if (!tile || !surface || !portrait || !logo) return;
 
     gsap.set(surface, {
       transformPerspective: 900,
       transformOrigin: '50% 50%',
       transformStyle: 'preserve-3d'
     });
+    gsap.set(portrait, { scale: 1.035, transformOrigin: '50% 50%' });
     gsap.set(logo, { transformPerspective: 900, transformOrigin: '50% 50%', z: 28 });
 
-    const rotateX = gsap.quickTo(surface, 'rotationX', { duration: 0.65, ease: 'power3.out' });
-    const rotateY = gsap.quickTo(surface, 'rotationY', { duration: 0.65, ease: 'power3.out' });
-    const surfaceScale = gsap.quickTo(surface, 'scale', { duration: 0.55, ease: 'power3.out' });
-    const logoX = gsap.quickTo(logo, 'x', { duration: 0.7, ease: 'power3.out' });
-    const logoY = gsap.quickTo(logo, 'y', { duration: 0.7, ease: 'power3.out' });
-    const glowX = gsap.quickTo(glow, 'xPercent', { duration: 0.8, ease: 'power3.out' });
-    const glowY = gsap.quickTo(glow, 'yPercent', { duration: 0.8, ease: 'power3.out' });
+    const rotateX = gsap.quickTo(surface, 'rotationX', { duration: 0.7, ease: 'power3.out' });
+    const rotateY = gsap.quickTo(surface, 'rotationY', { duration: 0.7, ease: 'power3.out' });
+    const surfaceScale = gsap.quickTo(surface, 'scale', { duration: 0.6, ease: 'power3.out' });
+    const portraitX = gsap.quickTo(portrait, 'xPercent', { duration: 0.8, ease: 'power3.out' });
+    const portraitY = gsap.quickTo(portrait, 'yPercent', { duration: 0.8, ease: 'power3.out' });
+    const logoX = gsap.quickTo(logo, 'x', { duration: 0.72, ease: 'power3.out' });
+    const logoY = gsap.quickTo(logo, 'y', { duration: 0.72, ease: 'power3.out' });
 
     const onMove = (event: PointerEvent) => {
       if (event.pointerType && event.pointerType !== 'mouse') return;
@@ -75,23 +76,23 @@ function TiltLogoTile() {
       const px = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(rect.width, 1)));
       const py = Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(rect.height, 1)));
 
-      rotateY(gsap.utils.interpolate(-8, 8, px));
-      rotateX(gsap.utils.interpolate(8, -8, py));
-      surfaceScale(1.018);
-      logoX(gsap.utils.interpolate(-5, 5, px));
-      logoY(gsap.utils.interpolate(-5, 5, py));
-      glowX(gsap.utils.interpolate(-20, 20, px));
-      glowY(gsap.utils.interpolate(20, -20, py));
+      rotateY(gsap.utils.interpolate(-7, 7, px));
+      rotateX(gsap.utils.interpolate(7, -7, py));
+      surfaceScale(1.012);
+      portraitX(gsap.utils.interpolate(-1.25, 1.25, px));
+      portraitY(gsap.utils.interpolate(-1.25, 1.25, py));
+      logoX(gsap.utils.interpolate(-4, 4, px));
+      logoY(gsap.utils.interpolate(-4, 4, py));
     };
 
     const onLeave = () => {
       rotateX(0);
       rotateY(0);
       surfaceScale(1);
+      portraitX(0);
+      portraitY(0);
       logoX(0);
       logoY(0);
-      glowX(0);
-      glowY(0);
     };
 
     tile.addEventListener('pointermove', onMove);
@@ -105,8 +106,20 @@ function TiltLogoTile() {
   return (
     <figure ref={root} className="site-footer-logo-tile" aria-label="Dāvis R. monogram">
       <div className="site-footer-logo-surface">
-        <span className="site-footer-logo-glow" aria-hidden="true" />
-        <img className="site-footer-logo-mark" src={assetPath('d-logo.svg')} alt="Dāvis R." loading="lazy" decoding="async" />
+        <img
+          className="site-footer-logo-background"
+          src={assetPath('davis-portrait.webp')}
+          alt=""
+          loading="lazy"
+          decoding="async"
+        />
+        <img
+          className="site-footer-logo-mark"
+          src={assetPath('d-logo.svg')}
+          alt="Dāvis R."
+          loading="lazy"
+          decoding="async"
+        />
       </div>
     </figure>
   );
@@ -144,11 +157,7 @@ export function SiteFooter() {
         </div>
       </div>
 
-      <TiltLogoTile />
-
-      <figure className="site-footer-portrait">
-        <img src={assetPath('davis-portrait.webp')} alt="Dāvis R." loading="lazy" decoding="async" />
-      </figure>
+      <TiltPortraitTile />
     </footer>
   );
 }
