@@ -162,19 +162,103 @@ function cleanNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+const monthNumbers: Record<string, number> = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12
+};
+
+function validDateParts(year: number, month: number, day: number) {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+/**
+ * Keeps the precision supplied by the source instead of inventing missing parts.
+ *
+ * Supported JSON values:
+ * - 2025            -> 2025
+ * - 2025-12         -> 2025-12
+ * - December 2025   -> 2025-12
+ * - 2025-12-03      -> 2025-12-03
+ * - 3 December 2025 -> 2025-12-03
+ *
+ * EXIF Date objects remain exact YYYY-MM-DD dates.
+ */
 function dateToIso(value: unknown): string | undefined {
   if (!hasValue(value)) return undefined;
+
   if (value instanceof Date && !Number.isNaN(value.valueOf())) {
     return value.toISOString().slice(0, 10);
   }
+
   const raw = String(value).trim();
-  if (!raw) return undefined;
-  const direct = raw.match(/^(\d{4})[-/:](\d{1,2})[-/:](\d{1,2})/);
-  if (direct) {
-    return `${direct[1]}-${direct[2].padStart(2, '0')}-${direct[3].padStart(2, '0')}`;
+  if (!raw || /^(?:unknown|unsure|n\/?a|none)$/i.test(raw)) return undefined;
+
+  const fullNumeric = raw.match(/^(\d{4})[-/:](\d{1,2})[-/:](\d{1,2})(?:\D|$)/);
+  if (fullNumeric) {
+    const year = Number(fullNumeric[1]);
+    const month = Number(fullNumeric[2]);
+    const day = Number(fullNumeric[3]);
+    if (!validDateParts(year, month, day)) return undefined;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
-  const parsed = new Date(raw);
-  return Number.isNaN(parsed.valueOf()) ? raw : parsed.toISOString().slice(0, 10);
+
+  const yearMonth = raw.match(/^(\d{4})[-/:](\d{1,2})$/);
+  if (yearMonth) {
+    const year = Number(yearMonth[1]);
+    const month = Number(yearMonth[2]);
+    if (month < 1 || month > 12) return undefined;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  }
+
+  const yearOnly = raw.match(/^(\d{4})$/);
+  if (yearOnly) return yearOnly[1];
+
+  const monthYear = raw.match(/^([a-z]+)\s+(\d{4})$/i);
+  if (monthYear) {
+    const month = monthNumbers[monthYear[1].toLowerCase()];
+    if (month) return `${monthYear[2]}-${String(month).padStart(2, '0')}`;
+  }
+
+  const yearMonthName = raw.match(/^(\d{4})\s+([a-z]+)$/i);
+  if (yearMonthName) {
+    const month = monthNumbers[yearMonthName[2].toLowerCase()];
+    if (month) return `${yearMonthName[1]}-${String(month).padStart(2, '0')}`;
+  }
+
+  const dayMonthYear = raw.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})$/i);
+  if (dayMonthYear) {
+    const day = Number(dayMonthYear[1]);
+    const month = monthNumbers[dayMonthYear[2].toLowerCase()];
+    const year = Number(dayMonthYear[3]);
+    if (!month || !validDateParts(year, month, day)) return undefined;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  const monthDayYear = raw.match(/^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,)?\s+(\d{4})$/i);
+  if (monthDayYear) {
+    const month = monthNumbers[monthDayYear[1].toLowerCase()];
+    const day = Number(monthDayYear[2]);
+    const year = Number(monthDayYear[3]);
+    if (!month || !validDateParts(year, month, day)) return undefined;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  // A note such as "circa 2025" still safely resolves to the known year only.
+  const containedYear = raw.match(/\b(\d{4})\b/);
+  return containedYear?.[1];
 }
 
 function shutterToString(value: unknown): string | undefined {

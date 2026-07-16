@@ -18,14 +18,37 @@ type MetadataRow = {
 };
 
 function formatDate(value?: string) {
-  if (!value) return '';
-  const parsed = new Date(`${value}T12:00:00`);
-  if (Number.isNaN(parsed.valueOf())) return value;
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric'
-  }).format(parsed);
+  if (!value) return 'Unknown';
+
+  const exactDate = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (exactDate) {
+    const [, year, month, day] = exactDate;
+    const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    if (!Number.isNaN(parsed.valueOf())) {
+      return new Intl.DateTimeFormat('en-GB', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC'
+      }).format(parsed);
+    }
+  }
+
+  const monthOnly = value.match(/^(\d{4})-(\d{2})$/);
+  if (monthOnly) {
+    const [, year, month] = monthOnly;
+    const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, 1));
+    if (!Number.isNaN(parsed.valueOf())) {
+      return new Intl.DateTimeFormat('en-GB', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC'
+      }).format(parsed);
+    }
+  }
+
+  if (/^\d{4}$/.test(value)) return value;
+  return 'Unknown';
 }
 
 function dms(value: number, axis: 'lat' | 'lon') {
@@ -50,7 +73,7 @@ function metadataRows(photo: Photo): MetadataRow[] {
   const rows: Array<MetadataRow | null> = [
     meta.location ? { label: 'Location', value: meta.location } : null,
     meta.country ? { label: 'Country', value: meta.country } : null,
-    meta.takenOn ? { label: 'Taken on', value: formatDate(meta.takenOn) } : null,
+    { label: 'Taken on', value: formatDate(meta.takenOn) },
     meta.focalLength ? { label: 'Focal length', value: withUnit(meta.focalLength, ' mm') } : null,
     meta.aperture ? { label: 'Aperture', value: `ƒ/${meta.aperture.replace(/^ƒ\//, '')}` } : null,
     meta.shutterSpeed ? { label: 'Shutter speed', value: meta.shutterSpeed } : null,
