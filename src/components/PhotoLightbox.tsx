@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../generated/gallery-data';
-import { assetPath } from '../lib/base';
+import { appPath, assetPath } from '../lib/base';
 import { toggleFavoritePhotoId, useFavoritePhotoIds } from '../lib/favorites';
 import { gsap, useGSAP } from '../lib/motion';
 import { PhotoGlobe } from './PhotoGlobe';
@@ -107,6 +107,8 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: PhotoLi
   const previewImage = useRef<HTMLImageElement>(null);
   const fullImage = useRef<HTMLImageElement>(null);
   const swipeStart = useRef<number | null>(null);
+  const shareTimer = useRef<number | null>(null);
+  const [shareState, setShareState] = useState<'idle' | 'copied'>('idle');
   const likedPhotoIds = useFavoritePhotoIds();
   const photo = photos[index];
   const rows = useMemo(() => metadataRows(photo), [photo]);
@@ -121,6 +123,44 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: PhotoLi
   const toggleLike = useCallback(() => {
     toggleFavoritePhotoId(photo.id);
   }, [photo.id]);
+
+  const sharePhoto = useCallback(async () => {
+    const url = new URL(appPath(`/g/${encodeURIComponent(photo.gallery)}`), window.location.origin);
+    url.searchParams.set('photo', photo.id);
+    const shareData = {
+      title: `${photo.alt} — Rukitis Archive`,
+      text: photo.metadata.caption || `A photograph from ${photo.galleryTitle ?? photo.gallery}.`,
+      url: url.toString()
+    };
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        return;
+      }
+
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareData.url);
+      } else {
+        const input = document.createElement('textarea');
+        input.value = shareData.url;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+      }
+
+      setShareState('copied');
+      if (shareTimer.current !== null) window.clearTimeout(shareTimer.current);
+      shareTimer.current = window.setTimeout(() => setShareState('idle'), 1800);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      console.warn('Could not share this photograph.', error);
+    }
+  }, [photo]);
 
   const closeAnimated = useCallback(() => {
     if (!root.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -169,6 +209,7 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: PhotoLi
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = previousOverflow;
+      if (shareTimer.current !== null) window.clearTimeout(shareTimer.current);
     };
   }, []);
 
@@ -221,6 +262,14 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: PhotoLi
         <button type="button" onClick={closeAnimated}>Close</button>
         <span>{String(index + 1).padStart(3, '0')} / {String(photos.length).padStart(3, '0')}</span>
         <div className="lightbox-actions">
+          <button
+            type="button"
+            className="lightbox-share"
+            onClick={sharePhoto}
+            aria-live="polite"
+          >
+            {shareState === 'copied' ? 'Copied' : 'Share'}
+          </button>
           <button
             type="button"
             className={`lightbox-like${isLiked ? ' is-liked' : ''}`}

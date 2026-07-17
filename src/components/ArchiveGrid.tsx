@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Photo } from '../generated/gallery-data';
 import { assetPath } from '../lib/base';
 import { gsap, ScrollTrigger, useGSAP } from '../lib/motion';
-import { PhotoLightbox } from './PhotoLightbox';
 
 type ArchiveGridProps = {
   photos: Photo[];
@@ -10,6 +9,17 @@ type ArchiveGridProps = {
   motionKey?: string;
   paletteMode?: boolean;
 };
+
+
+const LazyPhotoLightbox = lazy(() => import('./PhotoLightbox').then((module) => ({
+  default: module.PhotoLightbox
+})));
+
+const OPEN_PHOTO_EVENT = 'rukitis:open-archive-photo';
+
+export function openArchivePhoto(photoId: string) {
+  window.dispatchEvent(new CustomEvent<string>(OPEN_PHOTO_EVENT, { detail: photoId }));
+}
 
 type HoverMotionState = {
   timeline: ReturnType<typeof gsap.timeline> | null;
@@ -188,6 +198,18 @@ export function ArchiveGrid({ photos, ariaLabel = 'Photograph archive', motionKe
     }
   }, [activeId, activeIndex]);
 
+  useEffect(() => {
+    const onOpenPhoto = (event: Event) => {
+      const photoId = (event as CustomEvent<string>).detail;
+      if (!photoId || !photos.some((photo) => photo.id === photoId)) return;
+      setActiveId(photoId);
+      setPhotoQuery(photoId);
+    };
+
+    window.addEventListener(OPEN_PHOTO_EVENT, onOpenPhoto);
+    return () => window.removeEventListener(OPEN_PHOTO_EVENT, onOpenPhoto);
+  }, [photos]);
+
   useGSAP(() => {
     if (!root.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
@@ -307,16 +329,18 @@ export function ArchiveGrid({ photos, ariaLabel = 'Photograph archive', motionKe
       </section>
 
       {activeIndex >= 0 ? (
-        <PhotoLightbox
-          photos={photos}
-          index={activeIndex}
-          onIndexChange={(nextIndex) => {
-            const next = photos[nextIndex];
-            setActiveId(next.id);
-            setPhotoQuery(next.id);
-          }}
-          onClose={close}
-        />
+        <Suspense fallback={null}>
+          <LazyPhotoLightbox
+            photos={photos}
+            index={activeIndex}
+            onIndexChange={(nextIndex) => {
+              const next = photos[nextIndex];
+              setActiveId(next.id);
+              setPhotoQuery(next.id);
+            }}
+            onClose={close}
+          />
+        </Suspense>
       ) : null}
     </>
   );

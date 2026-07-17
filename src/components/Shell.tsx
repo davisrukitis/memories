@@ -10,6 +10,7 @@ type ShellProps = {
   motionKey?: string;
   paletteMode?: boolean;
   onPaletteToggle?: () => void;
+  onRandom?: () => void;
 };
 
 function PointerCoordinates() {
@@ -43,7 +44,7 @@ function PointerCoordinates() {
   return <span ref={readout} className="pointer-coordinates" aria-hidden="true">X 0000&nbsp;&nbsp;Y 0000</span>;
 }
 
-export function Shell({ children, motionKey = 'page', paletteMode = false, onPaletteToggle }: ShellProps) {
+export function Shell({ children, motionKey = 'page', paletteMode = false, onPaletteToggle, onRandom }: ShellProps) {
   const root = useRef<HTMLElement>(null);
   const navSwatches = allPhotos.slice(0, 3).map((photo) => photo.dominantColor);
   const favoritePhotoIds = useFavoritePhotoIds();
@@ -76,21 +77,30 @@ export function Shell({ children, motionKey = 'page', paletteMode = false, onPal
 
         <PointerCoordinates />
 
-        {onPaletteToggle ? (
-          <button
-            type="button"
-            className={`palette-toggle${paletteMode ? ' is-active' : ''}`}
-            onClick={onPaletteToggle}
-            aria-pressed={paletteMode}
-            aria-label={paletteMode ? 'Show photographs' : 'Show color palette'}
-          >
-            <span className="palette-toggle-swatches" aria-hidden="true">
-              {navSwatches.map((color, index) => (
-                <span key={`${color}-${index}`} style={{ background: color }} />
-              ))}
-            </span>
-            <span>{paletteMode ? 'Images' : 'Palette'}</span>
-          </button>
+        {onPaletteToggle || onRandom ? (
+          <div className="site-nav-actions">
+            {onRandom ? (
+              <button type="button" className="random-toggle" onClick={onRandom}>
+                Random
+              </button>
+            ) : null}
+            {onPaletteToggle ? (
+              <button
+                type="button"
+                className={`palette-toggle${paletteMode ? ' is-active' : ''}`}
+                onClick={onPaletteToggle}
+                aria-pressed={paletteMode}
+                aria-label={paletteMode ? 'Show photographs' : 'Show color palette'}
+              >
+                <span className="palette-toggle-swatches" aria-hidden="true">
+                  {navSwatches.map((color, index) => (
+                    <span key={`${color}-${index}`} style={{ background: color }} />
+                  ))}
+                </span>
+                <span>{paletteMode ? 'Images' : 'Palette'}</span>
+              </button>
+            ) : null}
+          </div>
         ) : <span className="site-nav-spacer" />}
       </nav>
 

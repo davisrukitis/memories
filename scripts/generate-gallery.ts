@@ -13,6 +13,7 @@ const geocodingEnabled = process.env.GALLERY_GEOCODE !== '0';
 const nominatimEndpoint = 'https://nominatim.openstreetmap.org/search';
 const nominatimUserAgent = process.env.GALLERY_GEOCODER_USER_AGENT ?? 'rukitis-photo-archive/1.0 (+https://gallery.rukitis.com)';
 const supported = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tif', 'tiff', 'heic', 'heif'];
+const imageConcurrency = Math.max(1, Math.min(4, Number(process.env.GALLERY_CONCURRENCY ?? 2) || 2));
 
 type Value = string | number | null | undefined;
 
@@ -82,6 +83,27 @@ const safeStat = async (file: string) => {
     return null;
   }
 };
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  mapper: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  });
+
+  await Promise.all(workers);
+  return results;
+}
 
 const hasValue = (value: unknown) => value !== undefined && value !== null && value !== '';
 
@@ -370,7 +392,9 @@ async function parseExif(file: string): Promise<ParsedExif> {
 
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 let lastGeocodeRequestAt = 0;
+let geocodeQueue: Promise<void> = Promise.resolve();
 const geocodeFailures = new Set<string>();
+const geocodeInFlight = new Map<string, Promise<GeocodeCacheEntry | undefined>>();
 
 function geocodeKey(location?: string, country?: string) {
   return [location, country]
@@ -396,55 +420,69 @@ async function geocodeLocation(
   if (cache[key]) return cache[key];
   if (geocodeFailures.has(key) || !geocodingEnabled) return undefined;
 
-  const elapsed = Date.now() - lastGeocodeRequestAt;
-  if (elapsed < 1100) await wait(1100 - elapsed);
+  const existing = geocodeInFlight.get(key);
+  if (existing) return existing;
 
-  const params = new URLSearchParams({
-    q: query,
-    format: 'jsonv2',
-    limit: '1'
-  });
-  const email = process.env.NOMINATIM_EMAIL?.trim();
-  if (email) params.set('email', email);
+  const task = geocodeQueue.then(async () => {
+    if (cache[key]) return cache[key];
+    if (geocodeFailures.has(key) || !geocodingEnabled) return undefined;
 
-  try {
-    const response = await fetch(`${nominatimEndpoint}?${params.toString()}`, {
-      headers: {
-        Accept: 'application/json',
-        'Accept-Language': 'en',
-        'User-Agent': nominatimUserAgent
-      }
+    const elapsed = Date.now() - lastGeocodeRequestAt;
+    if (elapsed < 1100) await wait(1100 - elapsed);
+
+    const params = new URLSearchParams({
+      q: query,
+      format: 'jsonv2',
+      limit: '1'
     });
-    lastGeocodeRequestAt = Date.now();
+    const email = process.env.NOMINATIM_EMAIL?.trim();
+    if (email) params.set('email', email);
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
+    try {
+      const response = await fetch(`${nominatimEndpoint}?${params.toString()}`, {
+        headers: {
+          Accept: 'application/json',
+          'Accept-Language': 'en',
+          'User-Agent': nominatimUserAgent
+        }
+      });
+      lastGeocodeRequestAt = Date.now();
 
-    const results = await response.json() as Array<{ lat?: string; lon?: string; display_name?: string }>;
-    const first = results[0];
-    const latitude = cleanNumber(first?.lat);
-    const longitude = cleanNumber(first?.lon);
-    if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const results = await response.json() as Array<{ lat?: string; lon?: string; display_name?: string }>;
+      const first = results[0];
+      const latitude = cleanNumber(first?.lat);
+      const longitude = cleanNumber(first?.lon);
+      if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+        geocodeFailures.add(key);
+        console.warn(`No geocoding result for "${query}"; globe will stay hidden for that location.`);
+        return undefined;
+      }
+
+      const resolved: GeocodeCacheEntry = {
+        latitude,
+        longitude,
+        displayName: cleanString(first.display_name),
+        resolvedAt: new Date().toISOString()
+      };
+      cache[key] = resolved;
+      await saveGeocodeCache(cache);
+      console.log(`Geocoded ${query} → ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
+      return resolved;
+    } catch (error) {
       geocodeFailures.add(key);
-      console.warn(`No geocoding result for "${query}"; globe will stay hidden for that location.`);
+      console.warn(`Could not geocode "${query}"; globe will stay hidden until a later build.`, error);
       return undefined;
     }
+  });
 
-    const resolved: GeocodeCacheEntry = {
-      latitude,
-      longitude,
-      displayName: cleanString(first.display_name),
-      resolvedAt: new Date().toISOString()
-    };
-    cache[key] = resolved;
-    await saveGeocodeCache(cache);
-    console.log(`Geocoded ${query} → ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-    return resolved;
-  } catch (error) {
-    geocodeFailures.add(key);
-    console.warn(`Could not geocode "${query}"; globe will stay hidden until a later build.`, error);
-    return undefined;
+  geocodeQueue = task.then(() => undefined, () => undefined);
+  geocodeInFlight.set(key, task);
+  try {
+    return await task;
+  } finally {
+    geocodeInFlight.delete(key);
   }
 }
 
@@ -501,27 +539,50 @@ async function main() {
   await fs.mkdir(contentDir, { recursive: true });
   await fs.mkdir(generatedDir, { recursive: true });
 
-  const entries = await fs.readdir(contentDir, { withFileTypes: true });
+  const entries = (await fs.readdir(contentDir, { withFileTypes: true }))
+    .filter((item) => item.isDirectory());
   const geocodeCache = await readJson<GeocodeCache>(geocodeCacheFile, {});
-  const galleries = [];
 
-  for (const entry of entries.filter((item) => item.isDirectory())) {
+  const galleryPlans = await Promise.all(entries.map(async (entry) => {
     const slug = entry.name;
     const galleryDir = path.join(contentDir, slug);
     const config = await readJson<GalleryConfig>(path.join(galleryDir, 'gallery.json'), {});
     const photosConfig = await readJson<PhotosConfig>(path.join(galleryDir, 'photos.json'), {});
-    const files = await glob(`**/*.{${supported.join(',')}}`, {
+    const files = (await glob(`**/*.{${supported.join(',')}}`, {
       cwd: galleryDir,
       onlyFiles: true,
       caseSensitiveMatch: false,
       dot: false
+    })).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const normalizedFiles = new Set(files.map(normalizeSlash));
+    const baseNames = new Set(files.map((file) => path.basename(file)));
+    const orphanMetadata = Object.keys(photosConfig).filter((key) => {
+      const normalized = normalizeSlash(key);
+      return !normalizedFiles.has(normalized) && !baseNames.has(path.basename(normalized));
     });
 
-    const photos = [];
-    for (const relativeFile of files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+    return { slug, galleryDir, config, photosConfig, files, orphanMetadata };
+  }));
+
+  const totalPhotos = galleryPlans.reduce((sum, gallery) => sum + gallery.files.length, 0);
+  let completedPhotos = 0;
+  const startedAt = Date.now();
+  const galleries = [];
+
+  console.log(`Processing ${totalPhotos} photographs across ${galleryPlans.length} galleries with concurrency ${imageConcurrency}.`);
+  for (const gallery of galleryPlans) {
+    if (gallery.orphanMetadata.length === 0) continue;
+    const preview = gallery.orphanMetadata.slice(0, 12).join(', ');
+    const remainder = gallery.orphanMetadata.length > 12 ? ` (+${gallery.orphanMetadata.length - 12} more)` : '';
+    console.warn(`[metadata] ${gallery.slug} has ${gallery.orphanMetadata.length} entr${gallery.orphanMetadata.length === 1 ? 'y' : 'ies'} without a matching image: ${preview}${remainder}`);
+  }
+
+  for (const plan of galleryPlans) {
+    const { slug, galleryDir, config, photosConfig, files } = plan;
+    const photos = await mapWithConcurrency(files, imageConcurrency, async (relativeFile) => {
       const absoluteFile = path.join(galleryDir, relativeFile);
       const stat = await safeStat(absoluteFile);
-      if (!stat) continue;
+      if (!stat) return null;
 
       const ext = path.extname(relativeFile).toLowerCase();
       const baseName = path.basename(relativeFile, ext);
@@ -560,24 +621,33 @@ async function main() {
       const safeRelativeBase = normalizeSlash(path.join(slug, relativeFile.replace(new RegExp(`${ext}$`, 'i'), '')));
       const thumbRelative = `generated/thumbs/${safeRelativeBase}.webp`;
       const thumbAbsolute = path.join(root, 'public', thumbRelative);
-      await ensureDerivative(absoluteFile, thumbAbsolute, 320, 320);
-      const palette = await extractPalette(thumbAbsolute);
-      const dominantColor = palette[0] ?? '#dfe8ff';
-
       const previewRelative = `generated/previews/${safeRelativeBase}.webp`;
       const previewAbsolute = path.join(root, 'public', previewRelative);
-      await ensurePreview(absoluteFile, previewAbsolute);
-
       const fullRelative = `generated/full/${safeRelativeBase}.webp`;
       const fullAbsolute = path.join(root, 'public', fullRelative);
-      await ensureWebFull(absoluteFile, fullAbsolute);
 
-      const src = fullRelative;
-      const dimensions = await imageInfo(fullAbsolute);
-      photos.push({
+      await Promise.all([
+        ensureDerivative(absoluteFile, thumbAbsolute, 320, 320),
+        ensurePreview(absoluteFile, previewAbsolute),
+        ensureWebFull(absoluteFile, fullAbsolute)
+      ]);
+
+      const [palette, dimensions] = await Promise.all([
+        extractPalette(thumbAbsolute),
+        imageInfo(fullAbsolute)
+      ]);
+      const dominantColor = palette[0] ?? '#dfe8ff';
+
+      completedPhotos += 1;
+      const elapsedSeconds = (Date.now() - startedAt) / 1000;
+      const average = elapsedSeconds / completedPhotos;
+      const remainingSeconds = Math.max(0, Math.round(average * (totalPhotos - completedPhotos)));
+      console.log(`[${String(completedPhotos).padStart(String(totalPhotos).length, '0')} / ${totalPhotos}] ${slug}/${relativeFile} · ~${remainingSeconds}s remaining`);
+
+      return {
         id: normalizeSlash(`${slug}/${relativeFile}`),
         gallery: slug,
-        src,
+        src: fullRelative,
         thumbSrc: thumbRelative,
         previewSrc: previewRelative,
         dominantColor,
@@ -588,19 +658,20 @@ async function main() {
         createdAt: stat.mtime.toISOString(),
         metadata,
         year: metadata.takenOn ? String(metadata.takenOn).slice(0, 4) : ''
-      });
-    }
+      };
+    });
 
+    const validPhotos = photos.filter((photo): photo is NonNullable<typeof photo> => Boolean(photo));
     galleries.push({
       slug,
       title: config.title ?? titleize(slug),
       description: config.description ?? '',
-      cover: config.cover ? `content/galleries/${slug}/${config.cover}` : photos[0]?.src ?? '',
+      cover: config.cover ? `content/galleries/${slug}/${config.cover}` : validPhotos[0]?.src ?? '',
       date: config.date ?? '',
       location: config.location ?? '',
       country: config.country ?? '',
       featured: config.featured ?? false,
-      photos
+      photos: validPhotos
     });
   }
 
@@ -610,7 +681,8 @@ async function main() {
   const source = `// This file is generated by scripts/generate-gallery.ts. Do not edit manually.\n\nexport type PhotoMetadata = {\n  alt?: string;\n  caption?: string;\n  location?: string;\n  country?: string;\n  takenOn?: string;\n  camera?: string;\n  lens?: string;\n  film?: string;\n  scanner?: string;\n  focalLength?: string;\n  aperture?: string;\n  shutterSpeed?: string;\n  iso?: string;\n  latitude?: number;\n  longitude?: number;\n  altitude?: string;\n  coordinateSource?: 'exif' | 'json' | 'geocoded';\n};\n\nexport type Photo = {\n  id: string;\n  gallery: string;\n  galleryTitle?: string;\n  src: string;\n  thumbSrc: string;\n  previewSrc: string;\n  dominantColor: string;\n  palette: string[];\n  alt: string;\n  width: number;\n  height: number;\n  createdAt: string;\n  metadata: PhotoMetadata;\n  year: string;\n};\n\nexport type Gallery = {\n  slug: string;\n  title: string;\n  description: string;\n  cover: string;\n  date: string;\n  location: string;\n  country: string;\n  featured: boolean;\n  photos: Photo[];\n};\n\nexport const galleries = ${JSON.stringify(galleries, null, 2)} satisfies Gallery[];\nexport const allPhotos = ${JSON.stringify(allPhotos, null, 2)} satisfies Photo[];\n`;
 
   await fs.writeFile(outputFile, source);
-  console.log(`Generated ${galleries.length} galleries and ${allPhotos.length} photos.`);
+  const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+  console.log(`Generated ${galleries.length} galleries and ${allPhotos.length} photos in ${elapsed}s.`);
 }
 
 main().catch((error) => {

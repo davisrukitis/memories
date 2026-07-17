@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { allPhotos, galleries, type Gallery, type Photo } from './generated/gallery-data';
-import { ArchiveGrid } from './components/ArchiveGrid';
+import { ArchiveGrid, openArchivePhoto } from './components/ArchiveGrid';
 import { emptyFilters, FilterBar, type FilterKey, type FilterState } from './components/FilterBar';
 import { Shell } from './components/Shell';
 import { assetPath } from './lib/base';
@@ -175,6 +175,16 @@ function ArchivePage({
   const filteredPhotos = useMemo(() => photos.filter((photo) => photoMatches(photo, filters)), [photos, filters]);
   const filterMotionKey = `${motionKey}:${Object.values(filters).join('|')}`;
 
+  const openRandom = () => {
+    if (filteredPhotos.length === 0) return;
+    const currentId = new URLSearchParams(window.location.search).get('photo');
+    const candidates = filteredPhotos.length > 1
+      ? filteredPhotos.filter((photo) => photo.id !== currentId)
+      : filteredPhotos;
+    const photo = candidates[Math.floor(Math.random() * candidates.length)];
+    if (photo) openArchivePhoto(photo.id);
+  };
+
   useEffect(() => {
     setFilters(emptyFilters);
     setPaletteMode(false);
@@ -185,6 +195,7 @@ function ArchivePage({
       motionKey={motionKey}
       paletteMode={paletteMode}
       onPaletteToggle={() => setPaletteMode((value) => !value)}
+      onRandom={openRandom}
     >
       <PageIntro motionKey={motionKey}>{intro}</PageIntro>
       <div className="archive-wrap">
