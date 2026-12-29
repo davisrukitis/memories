@@ -31,6 +31,7 @@ async function readLabels(entries: Array<{ file: string; entry: Entry }>, scanNa
       for (const [key, labels] of Object.entries(content as PhotosFile)) photos.set(base(key).toLowerCase(), labels);
     } else if ('defaults' in content || 'title' in content) {
       gallery = content as GalleryFile;
+      if (gallery.title !== undefined) gallery.title = String(gallery.title);
     }
   }
   return { gallery, photos };

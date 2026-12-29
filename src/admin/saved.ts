@@ -7,7 +7,7 @@ import type { Labels } from './roll';
  */
 
 const storageKey = 'rukitis-photo-archive-upload-labels';
-const maximumRolls = 20;
+const maximumRolls = 100;
 
 type ScanFrame = { file: string; size?: number };
 type LabelledRoll = { title: string; cover: string; isNew: boolean; frames: Array<ScanFrame & { labels: Labels }> };

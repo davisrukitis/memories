@@ -5,7 +5,7 @@ import { navigate } from '../lib/routes';
 import { site } from '../site';
 import './admin.css';
 import { collectSuggestions, findProblem, type Draft, type EditorFrame } from './drafts';
-import { createGitHub, type ArchiveRoll, type GitHub } from './github';
+import { createGitHub, MaybePublishedError, type ArchiveRoll, type GitHub } from './github';
 import { groupScans, readDrop, readFiles, type Entry, type Scan } from './intake';
 import { publishRolls } from './publish';
 import { prepareScan } from './resize';
@@ -331,7 +331,7 @@ export default function AdminPage() {
       window.scrollTo(0, 0);
       setArchive(await github!.readArchive().catch(() => archive));
     } catch (reason) {
-      setError(`Not published. ${messageOf(reason)} Your labels are still here.`);
+      setError(reason instanceof MaybePublishedError ? reason.message : `Not published. ${messageOf(reason)} Your labels are still here.`);
       window.scrollTo(0, 0);
       github!.readArchive().then(setArchive, () => {});
     } finally {

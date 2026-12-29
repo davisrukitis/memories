@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { createGitHub } from '../src/admin/github';
+import { createGitHub, MaybePublishedError } from '../src/admin/github';
 import { publishRolls } from '../src/admin/publish';
 
 type Handler = (body: any, call: number) => { status?: number; body?: unknown } | Error;
@@ -164,4 +164,9 @@ test('the archive listing holds rolls and image files only', async () => {
     ] } })
   });
   assert.deepEqual(await github.readArchive(), [{ slug: '9139', files: ['RR (2).jpg', 'RR (10).jpg'], gallerySha: 'g', photosSha: 'p' }]);
+});
+
+test('when the last answer gets lost, the page does not claim the roll is unpublished', async () => {
+  const { github } = fakeGitHub({ 'PATCH /git/refs/heads/main': () => new TypeError('Failed to fetch') });
+  await assert.rejects(publishRolls(github, [newRoll()], () => {}), MaybePublishedError);
 });

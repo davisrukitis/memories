@@ -22,6 +22,13 @@ class GitHubError extends Error {
   }
 }
 
+/** The connection dropped at the very last step, so GitHub may or may not have saved the commit. */
+export class MaybePublishedError extends Error {
+  constructor() {
+    super('The connection dropped while saving. It may already be published: reload this page to check.');
+  }
+}
+
 async function toBase64(blob: Blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
@@ -157,7 +164,8 @@ export function createGitHub(token: string, options: Options = {}) {
           await call('PATCH', `/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
           return commit.sha;
         } catch (error) {
-          const moved = error instanceof GitHubError && (error.status === 422 || error.status === 409);
+          if (!(error instanceof GitHubError)) throw new MaybePublishedError();
+          const moved = (error.status === 422 || error.status === 409);
           if (!moved || attempt === 4) throw error;
         }
       }

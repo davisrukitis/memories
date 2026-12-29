@@ -49,3 +49,8 @@ test('a zip is opened, and loose scans in it take the name of the zip', async ()
   assert.deepEqual(groups.map((group) => group.name), ['0149DR', '2493']);
   assert.equal(await (await groups[1].scans[0].read()).text(), 'two');
 });
+
+test('a roll number written without quotes is still a title', async () => {
+  const [group] = await groupScans([entry('a/RR (1).jpg'), entry('a/gallery.json', '{"title":2492}')]);
+  assert.equal(group.gallery.title, '2492');
+});
