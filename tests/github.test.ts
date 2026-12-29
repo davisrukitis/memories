@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import { createGitHub } from '../src/admin/github';
 import { publishRolls } from '../src/admin/publish';
 
@@ -14,6 +14,7 @@ function fakeGitHub(overrides: Record<string, Handler> = {}) {
     'POST /git/blobs': (_, call) => ({ status: 201, body: { sha: `blob${call}` } }),
     'GET /git/ref/heads/main': (_, call) => ({ body: { object: { sha: `head${call}` } } }),
     'GET /git/commits': () => ({ body: { tree: { sha: 'basetree' } } }),
+    'GET /git/trees/basetree?recursive=1': () => ({ body: { truncated: false, tree: archive } }),
     'POST /git/trees': () => ({ status: 201, body: { sha: 'newtree' } }),
     'POST /git/commits': (_, call) => ({ status: 201, body: { sha: `commit${call}` } }),
     'PATCH /git/refs/heads/main': () => ({ body: {} })
@@ -34,8 +35,13 @@ function fakeGitHub(overrides: Record<string, Handler> = {}) {
   return { github, calls, waits, count: (route: string) => counts.get(route) ?? 0 };
 }
 
+const root = 'public/content/galleries';
+/** What is on GitHub at the moment of publishing. */
+let archive: Array<{ type: string; path: string; sha: string }> = [];
+beforeEach(() => { archive = []; });
+
 const newRoll = () => ({
-  slug: '2492', isNew: true, existingFiles: [], title: '2492', cover: 'RR (1).jpg', featured: false,
+  slug: '2492', isNew: true, title: '2492', cover: 'RR (1).jpg', featured: false,
   frames: [1, 2, 3].map((number) => ({ file: `RR (${number}).jpg`, labels: { film: 'APX 400' }, blob: new Blob([`scan ${number}`]), sha: undefined as string | undefined }))
 });
 
@@ -47,10 +53,10 @@ test('a roll is published as one commit with its photographs and labels', async 
   assert.equal(progress.at(-1), '3/3');
 
   const tree = calls.find((call) => call.route === 'POST /git/trees')!.body;
-  const root = 'public/content/galleries/2492';
+  const place = `${root}/2492`;
   assert.equal(tree.base_tree, 'basetree');
   assert.deepEqual(tree.tree.map((item: any) => item.path), [
-    `${root}/RR (1).jpg`, `${root}/RR (2).jpg`, `${root}/RR (3).jpg`, `${root}/gallery.json`, `${root}/photos.json`
+    `${place}/RR (1).jpg`, `${place}/RR (2).jpg`, `${place}/RR (3).jpg`, `${place}/gallery.json`, `${place}/photos.json`
   ]);
   assert.equal(JSON.parse(tree.tree[3].content).defaults.film, 'APX 400');
   const commit = calls.find((call) => call.route === 'POST /git/commits')!.body;
@@ -101,20 +107,55 @@ test('a key that cannot write is refused at sign-in, before any labelling is don
   await assert.rejects(wrong.github.check(), /did not accept/i);
 });
 
+const editedRoll = () => ({
+  slug: '9139', isNew: false, title: '9139', cover: 'RR (1).jpg', featured: false,
+  loaded: { slug: '9139', files: ['RR (1).jpg', 'RR (2).jpg'], gallerySha: 'g1', photosSha: 'p1' },
+  frames: [{ file: 'RR (1).jpg', labels: { film: 'APX 400' } }]
+});
+const onGitHub = (photosSha = 'p1', files = ['RR (1).jpg', 'RR (2).jpg']) => [
+  ...files.map((file) => ({ type: 'blob', path: `${root}/9139/${file}`, sha: file })),
+  { type: 'blob', path: `${root}/9139/gallery.json`, sha: 'g1' },
+  { type: 'blob', path: `${root}/9139/photos.json`, sha: photosSha }
+];
+
 test('editing a roll rewrites labels, deletes removed frames and uploads nothing', async () => {
+  archive = onGitHub();
   const { github, calls, count } = fakeGitHub();
-  await publishRolls(github, [{
-    slug: '9139', isNew: false, existingFiles: ['RR (1).jpg', 'RR (2).jpg'], title: '9139', cover: 'RR (1).jpg', featured: false,
-    frames: [{ file: 'RR (1).jpg', labels: { film: 'APX 400' } }]
-  }], () => {});
+  await publishRolls(github, [editedRoll()], () => {});
   assert.equal(count('POST /git/blobs'), 0);
   const { tree } = calls.find((call) => call.route === 'POST /git/trees')!.body;
-  assert.deepEqual(tree[0], { path: 'public/content/galleries/9139/RR (2).jpg', mode: '100644', type: 'blob', sha: null });
+  assert.deepEqual(tree[0], { path: `${root}/9139/RR (2).jpg`, mode: '100644', type: 'blob', sha: null });
   assert.equal(calls.find((call) => call.route === 'POST /git/commits')!.body.message, 'Update roll 9139');
 });
 
+test('labels changed on another device are not overwritten', async () => {
+  archive = onGitHub('p2');
+  const { github, count } = fakeGitHub();
+  await assert.rejects(publishRolls(github, [editedRoll()], () => {}), /9139 was changed/);
+  assert.equal(count('PATCH /git/refs/heads/main'), 0);
+});
+
+test('a new roll never replaces one that was added meanwhile', async () => {
+  archive = [{ type: 'blob', path: `${root}/2492/RR (1).jpg`, sha: 'x' }];
+  const { github, count } = fakeGitHub();
+  await assert.rejects(publishRolls(github, [newRoll()], () => {}), /2492 was added/);
+  assert.equal(count('PATCH /git/refs/heads/main'), 0);
+});
+
+test('a frame that is already gone is not deleted twice', async () => {
+  archive = onGitHub('p1', ['RR (1).jpg']);
+  const { github, calls } = fakeGitHub();
+  await publishRolls(github, [editedRoll()], () => {});
+  const { tree } = calls.find((call) => call.route === 'POST /git/trees')!.body;
+  assert.ok(tree.every((item: any) => item.sha !== null));
+});
+
+test('a key that stops working says what to do', async () => {
+  const { github } = fakeGitHub({ 'POST /git/blobs': () => ({ status: 401, body: { message: 'Bad credentials' } }) });
+  await assert.rejects(github.upload(new Blob(['x'])), /did not accept this key/);
+});
+
 test('the archive listing holds rolls and image files only', async () => {
-  const root = 'public/content/galleries';
   const { github } = fakeGitHub({
     'GET /git/trees/basetree?recursive=1': () => ({ body: { truncated: false, tree: [
       { type: 'blob', path: 'README.md', sha: 'r' }, { type: 'tree', path: `${root}/9139`, sha: 't' },

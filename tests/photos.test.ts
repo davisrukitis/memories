@@ -19,7 +19,11 @@ test('photo keys are short, readable and unique within a roll', () => {
 test('a scanner is not a camera', () => {
   assert.equal(isScanner('Multiple Frame Scanner FS'), true);
   assert.equal(isScanner('NORITSU KOKI EZ Controller'), true);
+  assert.equal(isScanner('FUJI PHOTO FILM CO., LTD. SP-3000'), true);
+  assert.equal(isScanner('EPSON Perfection V600'), true);
   assert.equal(isScanner('Canon EOS 30'), false);
+  assert.equal(isScanner('OLYMPUS SP-550UZ'), false);
+  assert.equal(isScanner('FUJIFILM X100V'), false);
   assert.equal(isScanner(undefined), false);
 });
 

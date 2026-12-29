@@ -70,15 +70,16 @@ export async function readRemoteManifest<Place>(remote: Remote, file: string) {
 
 /** Makes sure every finished image is on disk. False means the photograph has to be processed. */
 export async function reuseImages(entry: ManifestPhoto, publicDir: string, remote: Remote | null) {
-  for (const image of Object.values(entry.images)) {
+  const results = await Promise.all(Object.values(entry.images).map(async (image) => {
     const target = path.join(publicDir, image.path);
     const local = await fs.readFile(target).catch(() => null);
-    if (local && hashBytes(local) === image.hash) continue;
+    if (local && hashBytes(local) === image.hash) return true;
 
     const downloaded = await remote?.get(image.path, `?v=${image.hash.slice(0, 8)}`);
     if (!downloaded || hashBytes(downloaded) !== image.hash) return false;
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, downloaded);
-  }
-  return true;
+    return true;
+  }));
+  return results.every(Boolean);
 }

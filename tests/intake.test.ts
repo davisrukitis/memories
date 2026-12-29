@@ -29,11 +29,13 @@ test('awkward file names become safe and stay unique', async () => {
 test('labels found next to the scans are used', async () => {
   const [group] = await groupScans([
     entry('2492/RR (1).JPG'), entry('2492/RR (2).jpg'),
-    entry('2492/gallery.json', '{"title":"Summer","cover":"RR (2).jpg","defaults":{"camera":"Zenit 11"}}'),
+    entry('2492/gallery.json', '{"title":"Summer","description":"By hand.","featured":true,"cover":"RR (2).jpg","defaults":{"camera":"Zenit 11"}}'),
     entry('2492/photos.json', '{"RR (1).jpg":{"location":"Rīga"}}'),
     entry('2492/broken.json', '{')
   ]);
-  assert.equal(group.title, 'Summer');
+  assert.equal(group.gallery.title, 'Summer');
+  assert.equal(group.gallery.description, 'By hand.');
+  assert.equal(group.gallery.featured, true);
   assert.equal(group.cover, 'RR (2).jpg');
   assert.deepEqual(group.scans.map((scan) => scan.labels), [{ camera: 'Zenit 11', location: 'Rīga' }, { camera: 'Zenit 11' }]);
 });

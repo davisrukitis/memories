@@ -45,7 +45,7 @@ export function photoKeys(files: string[]) {
 
 /** Film scanners write their own name and the scan date where a camera would. */
 export function isScanner(device?: string) {
-  return /scanner|noritsu|frontier|pakon|coolscan|silverfast/i.test(device ?? '');
+  return /scanner|noritsu|frontier|fuji photo film|pakon|coolscan|epson|plustek|opticfilm|reflecta|flextight|silverfast/i.test(device ?? '');
 }
 
 type RollOrder = { title: string; latest: string; featured: boolean };

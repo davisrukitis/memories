@@ -118,12 +118,14 @@ export function rollToFiles(roll: Roll): { gallery: GalleryFile & { defaults: La
   const before = roll.original && describeRoll(roll.original.frames);
   const kept = (key: 'description' | 'location' | 'date') =>
     (before?.[key] === summary[key] ? roll.original?.gallery[key] : undefined) ?? summary[key];
+  // A description from before there was anything to work one out from was written by hand.
+  const handWritten = before?.description === '' ? roll.original?.gallery.description : undefined;
 
   return {
     gallery: {
       ...roll.original?.gallery,
       title: roll.title.trim(),
-      description: kept('description'),
+      description: handWritten || kept('description'),
       location: kept('location'),
       date: kept('date'),
       featured: roll.featured,

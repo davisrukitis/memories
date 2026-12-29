@@ -60,6 +60,9 @@ export function createGitHub(token: string, options: Options = {}) {
       }
       if (response.ok) return await response.json() as T;
 
+      if (response.status === 401) {
+        throw new GitHubError(401, 'GitHub did not accept this key. It may have expired or been copied only in part.');
+      }
       const { message = '' } = await response.json().catch(() => ({})) as { message?: string };
       const limited = response.status === 429 || (response.status === 403 && /rate limit/i.test(message));
       if (canRetry && (limited || response.status >= 500)) {
@@ -87,6 +90,28 @@ export function createGitHub(token: string, options: Options = {}) {
     return { head, tree };
   };
 
+  const listRolls = async (treeSha: string): Promise<ArchiveRoll[]> => {
+    const listing = await call<{ truncated: boolean; tree: Array<{ type: string; path: string; sha: string }> }>(
+      'GET', `/git/trees/${treeSha}?recursive=1`
+    );
+    if (listing.truncated) throw new Error('The archive has grown too large for GitHub to list. See "Growing later" in the README.');
+
+    const rolls = new Map<string, ArchiveRoll>();
+    for (const item of listing.tree) {
+      if (item.type !== 'blob' || !item.path.startsWith(`${contentRoot}/`)) continue;
+      const [slug, ...rest] = item.path.slice(contentRoot.length + 1).split('/');
+      const file = rest.join('/');
+      if (!file) continue;
+      const roll = rolls.get(slug) ?? { slug, files: [] };
+      rolls.set(slug, roll);
+      if (file === 'gallery.json') roll.gallerySha = item.sha;
+      else if (file === 'photos.json') roll.photosSha = item.sha;
+      else if (!file.endsWith('.json')) roll.files.push(file);
+    }
+    for (const roll of rolls.values()) roll.files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return [...rolls.values()];
+  };
+
   return {
     /** Signs in. Writes a tiny unused object, so a read-only key fails here and not after labelling a roll. */
     async check() {
@@ -95,9 +120,6 @@ export function createGitHub(token: string, options: Options = {}) {
         await createBlob(new Blob(['upload page access check']));
         return { usedKilobytes: size };
       } catch (error) {
-        if (error instanceof GitHubError && error.status === 401) {
-          throw new Error('GitHub did not accept this key. It may have expired or been copied only in part.');
-        }
         if (error instanceof GitHubError && (error.status === 403 || error.status === 404)) {
           throw new Error(`This key cannot add photographs. It needs access to ${owner}/${name} with "Contents: Read and write".`);
         }
@@ -105,27 +127,8 @@ export function createGitHub(token: string, options: Options = {}) {
       }
     },
 
-    async readArchive(): Promise<ArchiveRoll[]> {
-      const { tree } = await readHead();
-      const listing = await call<{ truncated: boolean; tree: Array<{ type: string; path: string; sha: string }> }>(
-        'GET', `/git/trees/${tree}?recursive=1`
-      );
-      if (listing.truncated) throw new Error('The archive has grown too large for GitHub to list. See "Growing later" in the README.');
-
-      const rolls = new Map<string, ArchiveRoll>();
-      for (const item of listing.tree) {
-        if (item.type !== 'blob' || !item.path.startsWith(`${contentRoot}/`)) continue;
-        const [slug, ...rest] = item.path.slice(contentRoot.length + 1).split('/');
-        const file = rest.join('/');
-        if (!file) continue;
-        const roll = rolls.get(slug) ?? { slug, files: [] };
-        rolls.set(slug, roll);
-        if (file === 'gallery.json') roll.gallerySha = item.sha;
-        else if (file === 'photos.json') roll.photosSha = item.sha;
-        else if (!file.endsWith('.json')) roll.files.push(file);
-      }
-      for (const roll of rolls.values()) roll.files.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      return [...rolls.values()];
+    async readArchive() {
+      return listRolls((await readHead()).tree);
     },
 
     async readJson<T>(sha: string): Promise<T> {
@@ -139,11 +142,15 @@ export function createGitHub(token: string, options: Options = {}) {
       return createBlob(blob);
     },
 
-    /** One commit on top of whatever is there now. Never overwrites somebody else's change. */
-    async commit(message: string, changes: Change[]) {
-      const tree = changes.map((change) => ({ ...change, mode: '100644', type: 'blob' }));
+    /**
+     * One commit on top of whatever is there now. `prepare` gets the archive as it is at
+     * that moment and throws if the changes would overwrite something newer.
+     */
+    async commit(message: string, prepare: (archive: ArchiveRoll[]) => Change[]) {
       for (let attempt = 1; ; attempt += 1) {
         const base = await readHead();
+        const changes = prepare(await listRolls(base.tree));
+        const tree = changes.map((change) => ({ ...change, mode: '100644', type: 'blob' }));
         const created = await call<{ sha: string }>('POST', '/git/trees', { base_tree: base.tree, tree });
         const commit = await call<{ sha: string }>('POST', '/git/commits', { message, tree: created.sha, parents: [base.head] });
         try {

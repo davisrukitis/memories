@@ -1,9 +1,9 @@
 import { mergeLabels } from '../lib/photos';
 import type { GalleryFile, Labels, PhotosFile } from './roll';
 
-export type Entry = { path: string; read: () => Promise<Blob> };
-export type Scan = { name: string; labels: Labels; read: () => Promise<Blob> };
-export type ScanGroup = { name: string; title?: string; cover?: string; scans: Scan[] };
+export type Entry = { path: string; size?: number; read: () => Promise<Blob> };
+export type Scan = { name: string; size?: number; labels: Labels; read: () => Promise<Blob> };
+export type ScanGroup = { name: string; gallery: GalleryFile; cover?: string; scans: Scan[] };
 
 const imagePattern = /\.(?:jpe?g|png|webp|avif|heic|heif|tiff?)$/i;
 const base = (file: string) => file.replace(/\.[^.]+$/, '');
@@ -64,11 +64,12 @@ export async function groupScans(entries: Entry[]): Promise<ScanGroup[]> {
       if (gallery.cover === file) cover = `${name}.jpg`;
       return {
         name: `${name}.jpg`,
+        size: entry.size,
         labels: mergeLabels(gallery.defaults, photos.get(base(file).toLowerCase())),
         read: entry.read
       };
     });
-    groups.push({ name: folder.split('/').pop() ?? '', title: gallery.title, cover, scans });
+    groups.push({ name: folder.split('/').pop() ?? '', gallery, cover, scans });
   }
   return groups;
 }
@@ -80,7 +81,7 @@ export async function readFiles(files: Array<{ file: File; path?: string } | Fil
     const file = item instanceof File ? item : item.file;
     const path = (item instanceof File ? '' : item.path) || file.webkitRelativePath || file.name;
     if (!/\.zip$/i.test(file.name)) {
-      entries.push({ path, read: async () => file });
+      entries.push({ path, size: file.size, read: async () => file });
       continue;
     }
     const { BlobReader, BlobWriter, configure, ZipReader } = await import('@zip.js/zip.js');
@@ -89,6 +90,7 @@ export async function readFiles(files: Array<{ file: File; path?: string } | Fil
       if (packed.directory) continue;
       entries.push({
         path: `${base(file.name)}/${packed.filename}`,
+        size: packed.uncompressedSize,
         read: () => packed.getData(new BlobWriter())
       });
     }

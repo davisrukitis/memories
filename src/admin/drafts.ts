@@ -3,7 +3,7 @@ import { typedDate } from '../lib/dates';
 import type { ArchiveRoll } from './github';
 import type { DraftFrame, PublishableRoll } from './publish';
 
-export type EditorFrame = DraftFrame & { preview?: string; state: 'preparing' | 'ready' | 'failed' };
+export type EditorFrame = DraftFrame & { size?: number; preview?: string; state: 'preparing' | 'ready' | 'failed' };
 export type Draft = Omit<PublishableRoll, 'frames'> & { id: number; frames: EditorFrame[] };
 
 export type Suggestions = {

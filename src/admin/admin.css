@@ -88,6 +88,8 @@
 .admin-roll:focus-visible .admin-roll-edit { color: var(--blue); }
 .admin-roll-edit { text-align: right; }
 
+.is-publishing { opacity: 0.45; }
+
 .admin-tabs {
   display: flex;
   flex-wrap: wrap;

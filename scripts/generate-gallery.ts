@@ -422,7 +422,8 @@ async function processPhoto(sourceFile: string, source: string, relativeBase: st
       const { extension, encode } = encoders[kind];
       const imagePath = `generated/${kind}/${relativeBase}.${extension}`;
       const target = path.join(publicDir, imagePath);
-      const bytes = await encode(sharp(sourceFile).rotate()).toBuffer();
+      // Browsers open slightly damaged scans, so the build has to as well. One bad byte must not stop the site.
+      const bytes = await encode(sharp(sourceFile, { failOn: 'none' }).rotate()).toBuffer();
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, bytes);
       return [kind, { path: imagePath, hash: hashBytes(bytes) }];
@@ -507,7 +508,7 @@ async function main() {
       const parsedExif = exifMetadata(await parseExif(absoluteFile));
       const manual = photosConfig[normalizeSlash(relativeFile)] ?? photosConfig[path.basename(relativeFile)] ?? {};
       const jsonMetadata = mergeLabels<PhotoMetadataInput>(config.defaults, manual, sidecar);
-      const metadata = serializeMetadata(mergeLabels<PhotoMetadataInput>(config.defaults, parsedExif, manual, sidecar)) as PhotoMetadata;
+      const metadata = serializeMetadata(mergeLabels<PhotoMetadataInput>(parsedExif, config.defaults, manual, sidecar)) as PhotoMetadata;
 
       const exifLatitude = cleanNumber(parsedExif.latitude);
       const exifLongitude = cleanNumber(parsedExif.longitude);

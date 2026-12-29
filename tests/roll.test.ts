@@ -87,3 +87,12 @@ test('roll addresses are safe and keep the lab number readable', () => {
   assert.equal(rollSlug(' Vasara Rīgā #2 '), 'Vasara-Riga-2');
   assert.equal(rollSlug('../..'), '');
 });
+
+test('a description that came with the scans survives labelling, facts are still worked out', () => {
+  const roll = rollFromFiles({ title: '1', description: 'By hand.' }, {}, ['a 1.jpg']);
+  roll.frames[0].labels = { location: 'Cēsis', country: 'Latvia', takenOn: 'May 2026' };
+  const { gallery } = rollToFiles(roll);
+  assert.equal(gallery.description, 'By hand.');
+  assert.equal(gallery.location, 'Cēsis, Latvia');
+  assert.equal(gallery.date, 'May 2026');
+});

@@ -11,6 +11,7 @@ import { publishRolls } from './publish';
 import { prepareScan } from './resize';
 import { rollFromFiles, rollSlug, type GalleryFile, type PhotosFile } from './roll';
 import { RollEditor } from './RollEditor';
+import { forgetRolls, recallRoll, rememberRolls } from './saved';
 
 const keyStorage = 'rukitis-photo-archive-upload-key';
 const recommendedMegabytes = 1000;
@@ -200,6 +201,8 @@ export default function AdminPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [drafts.length > 0]);
 
+  useEffect(() => rememberRolls(drafts), [drafts]);
+
   const changeDraft = (id: number, change: (draft: Draft) => Draft) =>
     setDrafts((current) => current.map((draft) => (draft.id === id ? change(draft) : draft)));
 
@@ -233,8 +236,12 @@ export default function AdminPage() {
       const known = new Set([...archive, ...drafts].map((roll) => roll.slug.toLowerCase()));
       const skipped = groups.filter((group) => known.has(rollSlug(group.name).toLowerCase()));
       const fresh = groups.filter((group) => !skipped.includes(group));
+      const recalled: string[] = [];
       const added = fresh.map((group) => {
-        const title = group.title ?? group.name;
+        const scans = group.scans.map(({ name: file, size, labels }) => ({ file, size, labels }));
+        const saved = recallRoll(scans);
+        const title = saved?.title ?? group.gallery.title ?? group.name;
+        if (saved) recalled.push(title || 'this roll');
         return {
           scans: group.scans,
           draft: {
@@ -242,18 +249,19 @@ export default function AdminPage() {
             title,
             slug: rollSlug(title),
             isNew: true,
-            existingFiles: [],
-            cover: group.cover ?? group.scans[0].name,
-            featured: false,
-            frames: group.scans.map((scan) => ({ file: scan.name, labels: scan.labels, state: 'preparing' as const }))
+            cover: saved?.cover ?? group.cover ?? scans[0].file,
+            featured: group.gallery.featured ?? false,
+            frames: scans.map((scan) => ({ ...scan, labels: saved?.labelsOf(scan) ?? scan.labels, state: 'preparing' as const })),
+            original: { gallery: group.gallery, frames: structuredClone(scans), orphans: {} }
           }
         };
       });
       setDrafts((current) => [...current, ...added.map((item) => item.draft)]);
       if (added[0]) setActiveId(added[0].draft.id);
-      if (skipped.length > 0) {
-        setNotes([`Already in the archive, so left out: ${skipped.map((group) => group.name).join(', ')}.`]);
-      }
+      setNotes([
+        ...(skipped.length > 0 ? [`Already in the archive, so left out: ${skipped.map((group) => group.name).join(', ')}.`] : []),
+        ...(recalled.length > 0 ? [`Your labels from last time are back: ${recalled.join(', ')}.`] : [])
+      ]);
       if (groups.length === 0) setError('No scans found in there. JPEG, PNG and WebP files work, also inside a zip.');
       void prepare(added.flatMap(({ draft, scans }) => scans.map((scan) => ({ id: draft.id, scan }))));
     } catch (reason) {
@@ -263,10 +271,15 @@ export default function AdminPage() {
     }
   };
 
-  const editRoll = async (roll: ArchiveRoll) => {
+  const editRoll = async (slug: string) => {
     setError('');
     setOpening(true);
     try {
+      // Read again, in case the roll was changed on another device since this page was opened.
+      const current = await github!.readArchive();
+      setArchive(current);
+      const roll = current.find((item) => item.slug === slug);
+      if (!roll) throw new Error(`Roll ${slug} is no longer in the archive.`);
       const [gallery, photos] = await Promise.all([
         roll.gallerySha ? github!.readJson<GalleryFile>(roll.gallerySha) : {},
         roll.photosSha ? github!.readJson<PhotosFile>(roll.photosSha) : {}
@@ -279,7 +292,7 @@ export default function AdminPage() {
         title: loaded.title || roll.slug,
         slug: roll.slug,
         isNew: false,
-        existingFiles: roll.files,
+        loaded: roll,
         frames: loaded.frames.map((frame) => ({
           ...frame,
           state: 'ready',
@@ -299,6 +312,7 @@ export default function AdminPage() {
 
   const discard = (draft: Draft) => {
     if (!window.confirm(draft.isNew ? `Discard roll ${draft.title}? Its labels will be lost.` : 'Discard these changes?')) return;
+    forgetRolls([draft]);
     setDrafts((current) => current.filter((item) => item.id !== draft.id));
     setNotes([]);
     setError('');
@@ -310,24 +324,29 @@ export default function AdminPage() {
     try {
       const commit = await publishRolls(github!, drafts, (done, total) =>
         setPublishing(done < total ? `Uploading ${done + 1} of ${total}` : 'Saving'));
+      forgetRolls(drafts);
       setPublished({ commit, slugs: drafts.map((draft) => draft.slug), state: 'building' });
       setDrafts([]);
       setNotes([]);
       window.scrollTo(0, 0);
       setArchive(await github!.readArchive().catch(() => archive));
     } catch (reason) {
-      setError(`Not published. ${messageOf(reason)} Your labels are still here, press Publish to continue.`);
+      setError(`Not published. ${messageOf(reason)} Your labels are still here.`);
+      window.scrollTo(0, 0);
+      github!.readArchive().then(setArchive, () => {});
     } finally {
       setPublishing('');
     }
   };
 
+  const unpublished = 'Labels of new rolls stay on this device and come back when you drop the same scans again. Changes to published rolls are lost.';
+
   const leave = () => {
-    if (drafts.length === 0 || window.confirm('Leave without publishing? Your labels will be lost.')) navigate('/');
+    if (drafts.length === 0 || window.confirm(`Leave without publishing? ${unpublished}`)) navigate('/');
   };
 
   const signOut = () => {
-    if (drafts.length > 0 && !window.confirm('Sign out without publishing? Your labels will be lost.')) return;
+    if (drafts.length > 0 && !window.confirm(`Sign out without publishing? ${unpublished}`)) return;
     window.localStorage.removeItem(keyStorage);
     setDrafts([]);
     setPublished(null);
@@ -346,7 +365,7 @@ export default function AdminPage() {
     <main className="site-shell admin-shell">
       <nav className="site-nav" aria-label="Upload navigation">
         <div className="site-nav-left">
-          <button type="button" className="site-wordmark" onClick={leave}>Full archive</button>
+          <button type="button" className="site-wordmark" onClick={leave} disabled={Boolean(publishing)}>Full archive</button>
           <span>Upload</span>
         </div>
         {github ? (
@@ -356,7 +375,7 @@ export default function AdminPage() {
           </span>
         ) : <span />}
         <div className="site-nav-actions">
-          {github ? <button type="button" onClick={signOut}>Sign out</button> : null}
+          {github ? <button type="button" onClick={signOut} disabled={Boolean(publishing)}>Sign out</button> : null}
         </div>
       </nav>
 
@@ -388,7 +407,7 @@ export default function AdminPage() {
           <DropZone onEntries={addEntries} busy={opening} />
           <section className="collections-index admin-rolls" aria-label="Rolls in the archive">
             {[...archive].reverse().map((roll) => (
-              <button type="button" key={roll.slug} className="admin-roll" onClick={() => editRoll(roll)}>
+              <button type="button" key={roll.slug} className="admin-roll" onClick={() => editRoll(roll.slug)}>
                 <span className="collection-row-title">{roll.slug}</span>
                 <span>{String(roll.files.length).padStart(3, '0')}</span>
                 <span className="collection-row-strip" aria-hidden="true">
@@ -406,23 +425,26 @@ export default function AdminPage() {
 
       {github && active ? (
         <>
-          <div className="admin-tabs">
-            {drafts.length > 1 ? drafts.map((draft) => (
-              <button
-                type="button"
-                key={draft.id}
-                className={draft === active ? 'is-active' : ''}
-                aria-pressed={draft === active}
-                onClick={() => setActiveId(draft.id)}
-              >
-                {draft.title || 'Untitled'} <span>{String(draft.frames.length).padStart(2, '0')}</span>
+          {/* What is being uploaded can no longer change, so nothing typed now would be lost. */}
+          <div inert={Boolean(publishing)} className={publishing ? 'is-publishing' : undefined}>
+            <div className="admin-tabs">
+              {drafts.length > 1 ? drafts.map((draft) => (
+                <button
+                  type="button"
+                  key={draft.id}
+                  className={draft === active ? 'is-active' : ''}
+                  aria-pressed={draft === active}
+                  onClick={() => setActiveId(draft.id)}
+                >
+                  {draft.title || 'Untitled'} <span>{String(draft.frames.length).padStart(2, '0')}</span>
+                </button>
+              )) : null}
+              <button type="button" className="admin-discard" onClick={() => discard(active)}>
+                {active.isNew ? 'Discard roll' : 'Discard changes'}
               </button>
-            )) : null}
-            <button type="button" className="admin-discard" onClick={() => discard(active)}>
-              {active.isNew ? 'Discard roll' : 'Discard changes'}
-            </button>
+            </div>
+            <RollEditor draft={active} suggestions={suggestions} onChange={(change) => changeDraft(active.id, change)} />
           </div>
-          <RollEditor draft={active} suggestions={suggestions} onChange={(change) => changeDraft(active.id, change)} />
           <div className="filter-dock admin-dock">
             <div className="filter-bar">
               <p aria-live="polite">

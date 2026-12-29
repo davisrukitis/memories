@@ -172,8 +172,8 @@ Example:
 The generator combines sources in this order, with later values winning:
 
 ```text
-gallery defaults
-→ embedded EXIF
+embedded EXIF
+→ gallery defaults
 → photos.json
 → image.ext.json sidecar
 ```
