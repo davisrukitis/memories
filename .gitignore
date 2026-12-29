@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/generated/
+public/archive-manifest.json
 
 .DS_Store
 .env

@@ -3,10 +3,22 @@ import { allPhotos, galleries, type Gallery, type Photo } from './generated/gall
 import { ArchiveGrid, openArchivePhoto } from './components/ArchiveGrid';
 import { emptyFilters, FilterBar, type FilterKey, type FilterState } from './components/FilterBar';
 import { Shell } from './components/Shell';
-import { assetPath } from './lib/base';
+import { appPath, assetPath } from './lib/base';
 import { useFavoritePhotoIds } from './lib/favorites';
 import { gsap, useGSAP } from './lib/motion';
 import { navigate, parseRoute, type Route } from './lib/routes';
+
+/** A shared photograph link opens its roll with that photograph on top. */
+function openSharedPhoto(route: Route) {
+  if (route.name !== 'gallery' || !route.photoKey) return;
+  const photo = galleries
+    .find((gallery) => gallery.slug === route.slug)?.photos
+    .find((item) => item.key === route.photoKey);
+  const query = photo ? `?photo=${encodeURIComponent(photo.id)}` : '';
+  window.history.replaceState({}, '', `${appPath(`/g/${encodeURIComponent(route.slug)}`)}${query}`);
+}
+
+openSharedPhoto(parseRoute());
 
 function useRoute() {
   const [route, setRoute] = useState<Route>(() => parseRoute());

@@ -3,17 +3,36 @@ import path from 'node:path';
 import { glob } from 'tinyglobby';
 import exifr from 'exifr';
 import sharp from 'sharp';
+import { dateToIso } from '../src/lib/dates';
+import { compareRolls, isScanner, mergeLabels, photoKeys, photoTitle, titleize } from '../src/lib/photos';
+import type { Gallery, Photo, PhotoMetadata } from '../src/lib/types';
+import { site } from '../src/site';
+import {
+  createRemote,
+  hashBytes,
+  PIPELINE,
+  readLocalManifest,
+  readRemoteManifest,
+  reuseImages,
+  type ImageKind,
+  type Manifest,
+  type ManifestPhoto
+} from './reuse';
 
 const root = process.cwd();
 const contentDir = path.join(root, 'public', 'content', 'galleries');
-const generatedDir = path.join(root, 'public', 'generated');
+const publicDir = path.join(root, 'public');
+const generatedDir = path.join(publicDir, 'generated');
+const manifestName = 'archive-manifest.json';
+const manifestFile = path.join(publicDir, manifestName);
+const remote = process.env.GALLERY_REUSE === '0' ? null : createRemote(process.env.GALLERY_REUSE_URL ?? site.url);
 const outputFile = path.join(root, 'src', 'generated', 'gallery-data.ts');
 const geocodeCacheFile = path.join(root, 'public', 'content', 'geocoding-cache.json');
 const geocodingEnabled = process.env.GALLERY_GEOCODE !== '0';
 const nominatimEndpoint = 'https://nominatim.openstreetmap.org/search';
 const nominatimUserAgent = process.env.GALLERY_GEOCODER_USER_AGENT ?? 'rukitis-photo-archive/1.0 (+https://gallery.rukitis.com)';
 const supported = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'tif', 'tiff', 'heic', 'heif'];
-const imageConcurrency = Math.max(1, Math.min(4, Number(process.env.GALLERY_CONCURRENCY ?? 2) || 2));
+const imageConcurrency = Math.max(1, Math.min(4, Number(process.env.GALLERY_CONCURRENCY ?? 4) || 4));
 
 type Value = string | number | null | undefined;
 
@@ -50,7 +69,6 @@ type GalleryConfig = {
 type PhotosConfig = Record<string, PhotoMetadataInput>;
 
 type ParsedExif = Record<string, unknown> | null;
-type CoordinateSource = 'exif' | 'json' | 'geocoded';
 type GeocodeCacheEntry = {
   latitude: number;
   longitude: number;
@@ -58,13 +76,6 @@ type GeocodeCacheEntry = {
   resolvedAt: string;
 };
 type GeocodeCache = Record<string, GeocodeCacheEntry>;
-
-const titleize = (slug: string) =>
-  slug
-    .split(/[-_]/g)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ');
 
 const normalizeSlash = (value: string) => value.replace(/\\/g, '/');
 
@@ -75,14 +86,6 @@ async function readJson<T>(file: string, fallback: T): Promise<T> {
     return fallback;
   }
 }
-
-const safeStat = async (file: string) => {
-  try {
-    return await fs.stat(file);
-  } catch {
-    return null;
-  }
-};
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -184,105 +187,6 @@ function cleanNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-const monthNumbers: Record<string, number> = {
-  january: 1,
-  february: 2,
-  march: 3,
-  april: 4,
-  may: 5,
-  june: 6,
-  july: 7,
-  august: 8,
-  september: 9,
-  october: 10,
-  november: 11,
-  december: 12
-};
-
-function validDateParts(year: number, month: number, day: number) {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year
-    && date.getUTCMonth() === month - 1
-    && date.getUTCDate() === day;
-}
-
-/**
- * Keeps the precision supplied by the source instead of inventing missing parts.
- *
- * Supported JSON values:
- * - 2025            -> 2025
- * - 2025-12         -> 2025-12
- * - December 2025   -> 2025-12
- * - 2025-12-03      -> 2025-12-03
- * - 3 December 2025 -> 2025-12-03
- *
- * EXIF Date objects remain exact YYYY-MM-DD dates.
- */
-function dateToIso(value: unknown): string | undefined {
-  if (!hasValue(value)) return undefined;
-
-  if (value instanceof Date && !Number.isNaN(value.valueOf())) {
-    return value.toISOString().slice(0, 10);
-  }
-
-  const raw = String(value).trim();
-  if (!raw || /^(?:unknown|unsure|n\/?a|none)$/i.test(raw)) return undefined;
-
-  const fullNumeric = raw.match(/^(\d{4})[-/:](\d{1,2})[-/:](\d{1,2})(?:\D|$)/);
-  if (fullNumeric) {
-    const year = Number(fullNumeric[1]);
-    const month = Number(fullNumeric[2]);
-    const day = Number(fullNumeric[3]);
-    if (!validDateParts(year, month, day)) return undefined;
-    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  }
-
-  const yearMonth = raw.match(/^(\d{4})[-/:](\d{1,2})$/);
-  if (yearMonth) {
-    const year = Number(yearMonth[1]);
-    const month = Number(yearMonth[2]);
-    if (month < 1 || month > 12) return undefined;
-    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
-  }
-
-  const yearOnly = raw.match(/^(\d{4})$/);
-  if (yearOnly) return yearOnly[1];
-
-  const monthYear = raw.match(/^([a-z]+)\s+(\d{4})$/i);
-  if (monthYear) {
-    const month = monthNumbers[monthYear[1].toLowerCase()];
-    if (month) return `${monthYear[2]}-${String(month).padStart(2, '0')}`;
-  }
-
-  const yearMonthName = raw.match(/^(\d{4})\s+([a-z]+)$/i);
-  if (yearMonthName) {
-    const month = monthNumbers[yearMonthName[2].toLowerCase()];
-    if (month) return `${yearMonthName[1]}-${String(month).padStart(2, '0')}`;
-  }
-
-  const dayMonthYear = raw.match(/^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)\s+(\d{4})$/i);
-  if (dayMonthYear) {
-    const day = Number(dayMonthYear[1]);
-    const month = monthNumbers[dayMonthYear[2].toLowerCase()];
-    const year = Number(dayMonthYear[3]);
-    if (!month || !validDateParts(year, month, day)) return undefined;
-    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  }
-
-  const monthDayYear = raw.match(/^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,)?\s+(\d{4})$/i);
-  if (monthDayYear) {
-    const month = monthNumbers[monthDayYear[1].toLowerCase()];
-    const day = Number(monthDayYear[2]);
-    const year = Number(monthDayYear[3]);
-    if (!month || !validDateParts(year, month, day)) return undefined;
-    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  }
-
-  // A note such as "circa 2025" still safely resolves to the known year only.
-  const containedYear = raw.match(/\b(\d{4})\b/);
-  return containedYear?.[1];
-}
-
 function shutterToString(value: unknown): string | undefined {
   if (!hasValue(value)) return undefined;
   if (typeof value === 'string') return value.trim() || undefined;
@@ -326,6 +230,7 @@ function exifMetadata(exif: ParsedExif): PhotoMetadataInput {
   const camera = model && make && model.toLowerCase().startsWith(make.toLowerCase())
     ? model
     : ([make, model].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim() || undefined);
+  if (isScanner(camera)) return {};
 
   return {
     takenOn: dateToIso(exif.DateTimeOriginal ?? exif.CreateDate ?? exif.ModifyDate),
@@ -339,10 +244,6 @@ function exifMetadata(exif: ParsedExif): PhotoMetadataInput {
     longitude: cleanNumber(exif.longitude ?? exif.GPSLongitude),
     altitude: altitudeToString(exif.GPSAltitude)
   };
-}
-
-function mergeMetadata(...sources: Array<PhotoMetadataInput | undefined>): PhotoMetadataInput {
-  return Object.assign({}, ...sources.filter(Boolean));
 }
 
 function serializeMetadata(input: PhotoMetadataInput) {
@@ -486,43 +387,53 @@ async function geocodeLocation(
   }
 }
 
-async function ensureDerivative(sourceFile: string, outputFilePath: string, width: number, height: number) {
-  const sourceStat = await fs.stat(sourceFile);
-  const outputStat = await safeStat(outputFilePath);
-  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
+const encoders: Record<ImageKind, { extension: string; encode: (image: sharp.Sharp) => sharp.Sharp }> = {
+  thumbs: {
+    extension: 'webp',
+    encode: (image) => image
+      .resize(320, 320, { fit: 'cover', position: 'attention', withoutEnlargement: false })
+      .webp({ quality: 80, effort: 4, smartSubsample: true })
+  },
+  previews: {
+    extension: 'webp',
+    encode: (image) => image
+      .resize(960, 960, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 68, effort: 4, smartSubsample: true })
+  },
+  full: {
+    extension: 'webp',
+    encode: (image) => image
+      .resize(3200, 3200, { fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: 88, effort: 4, smartSubsample: true })
+  },
+  // Link previews in chats and social apps. JPEG because not all of them read WebP.
+  social: {
+    extension: 'jpg',
+    encode: (image) => image
+      .resize(1200, 1200, { fit: 'inside', withoutEnlargement: true })
+      .flatten({ background: '#ffffff' })
+      .jpeg({ quality: 78, mozjpeg: true })
+  }
+};
 
-  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
-  await sharp(sourceFile)
-    .rotate()
-    .resize(width, height, { fit: 'cover', position: 'attention', withoutEnlargement: false })
-    .webp({ quality: 80, effort: 4, smartSubsample: true })
-    .toFile(outputFilePath);
-}
+async function processPhoto(sourceFile: string, source: string, relativeBase: string): Promise<ManifestPhoto> {
+  const images = Object.fromEntries(await Promise.all(
+    (Object.keys(encoders) as ImageKind[]).map(async (kind) => {
+      const { extension, encode } = encoders[kind];
+      const imagePath = `generated/${kind}/${relativeBase}.${extension}`;
+      const target = path.join(publicDir, imagePath);
+      const bytes = await encode(sharp(sourceFile).rotate()).toBuffer();
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, bytes);
+      return [kind, { path: imagePath, hash: hashBytes(bytes) }];
+    })
+  )) as ManifestPhoto['images'];
 
-async function ensurePreview(sourceFile: string, outputFilePath: string) {
-  const sourceStat = await fs.stat(sourceFile);
-  const outputStat = await safeStat(outputFilePath);
-  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
-
-  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
-  await sharp(sourceFile)
-    .rotate()
-    .resize(960, 960, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 68, effort: 4, smartSubsample: true })
-    .toFile(outputFilePath);
-}
-
-async function ensureWebFull(sourceFile: string, outputFilePath: string) {
-  const sourceStat = await fs.stat(sourceFile);
-  const outputStat = await safeStat(outputFilePath);
-  if (outputStat && outputStat.mtimeMs >= sourceStat.mtimeMs) return;
-
-  await fs.mkdir(path.dirname(outputFilePath), { recursive: true });
-  await sharp(sourceFile)
-    .rotate()
-    .resize(3200, 3200, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 88, effort: 4, smartSubsample: true })
-    .toFile(outputFilePath);
+  const [palette, dimensions] = await Promise.all([
+    extractPalette(path.join(publicDir, images.thumbs.path)),
+    imageInfo(path.join(publicDir, images.full.path))
+  ]);
+  return { source, width: dimensions.width ?? 1600, height: dimensions.height ?? 1200, palette, images };
 }
 
 async function imageInfo(file: string) {
@@ -541,7 +452,16 @@ async function main() {
 
   const entries = (await fs.readdir(contentDir, { withFileTypes: true }))
     .filter((item) => item.isDirectory());
-  const geocodeCache = await readJson<GeocodeCache>(geocodeCacheFile, {});
+  const [localManifest, remoteManifest] = await Promise.all([
+    readLocalManifest<GeocodeCacheEntry>(manifestFile),
+    remote ? readRemoteManifest<GeocodeCacheEntry>(remote, manifestName) : null
+  ]);
+  const geocodeCache: GeocodeCache = {
+    ...remoteManifest?.places,
+    ...await readJson<GeocodeCache>(geocodeCacheFile, {})
+  };
+  const manifestPhotos: Record<string, ManifestPhoto> = {};
+  let reusedPhotos = 0;
 
   const galleryPlans = await Promise.all(entries.map(async (entry) => {
     const slug = entry.name;
@@ -567,7 +487,7 @@ async function main() {
   const totalPhotos = galleryPlans.reduce((sum, gallery) => sum + gallery.files.length, 0);
   let completedPhotos = 0;
   const startedAt = Date.now();
-  const galleries = [];
+  const galleries: Gallery[] = [];
 
   console.log(`Processing ${totalPhotos} photographs across ${galleryPlans.length} galleries with concurrency ${imageConcurrency}.`);
   for (const gallery of galleryPlans) {
@@ -579,20 +499,15 @@ async function main() {
 
   for (const plan of galleryPlans) {
     const { slug, galleryDir, config, photosConfig, files } = plan;
-    const photos = await mapWithConcurrency(files, imageConcurrency, async (relativeFile) => {
+    const keys = photoKeys(files.map(normalizeSlash));
+    const photos = await mapWithConcurrency(files, imageConcurrency, async (relativeFile, index): Promise<Photo> => {
       const absoluteFile = path.join(galleryDir, relativeFile);
-      const stat = await safeStat(absoluteFile);
-      if (!stat) return null;
-
-      const ext = path.extname(relativeFile).toLowerCase();
-      const baseName = path.basename(relativeFile, ext);
+      const id = normalizeSlash(`${slug}/${relativeFile}`);
       const sidecar = await readJson<PhotoMetadataInput>(`${absoluteFile}.json`, {});
       const parsedExif = exifMetadata(await parseExif(absoluteFile));
       const manual = photosConfig[normalizeSlash(relativeFile)] ?? photosConfig[path.basename(relativeFile)] ?? {};
-      const jsonMetadata = mergeMetadata(config.defaults, manual, sidecar);
-      const metadata = serializeMetadata(mergeMetadata(config.defaults, parsedExif, manual, sidecar)) as ReturnType<typeof serializeMetadata> & {
-        coordinateSource?: CoordinateSource;
-      };
+      const jsonMetadata = mergeLabels<PhotoMetadataInput>(config.defaults, manual, sidecar);
+      const metadata = serializeMetadata(mergeLabels<PhotoMetadataInput>(config.defaults, parsedExif, manual, sidecar)) as PhotoMetadata;
 
       const exifLatitude = cleanNumber(parsedExif.latitude);
       const exifLongitude = cleanNumber(parsedExif.longitude);
@@ -618,25 +533,19 @@ async function main() {
         }
       }
 
-      const safeRelativeBase = normalizeSlash(path.join(slug, relativeFile.replace(new RegExp(`${ext}$`, 'i'), '')));
-      const thumbRelative = `generated/thumbs/${safeRelativeBase}.webp`;
-      const thumbAbsolute = path.join(root, 'public', thumbRelative);
-      const previewRelative = `generated/previews/${safeRelativeBase}.webp`;
-      const previewAbsolute = path.join(root, 'public', previewRelative);
-      const fullRelative = `generated/full/${safeRelativeBase}.webp`;
-      const fullAbsolute = path.join(root, 'public', fullRelative);
-
-      await Promise.all([
-        ensureDerivative(absoluteFile, thumbAbsolute, 320, 320),
-        ensurePreview(absoluteFile, previewAbsolute),
-        ensureWebFull(absoluteFile, fullAbsolute)
-      ]);
-
-      const [palette, dimensions] = await Promise.all([
-        extractPalette(thumbAbsolute),
-        imageInfo(fullAbsolute)
-      ]);
-      const dominantColor = palette[0] ?? '#dfe8ff';
+      const source = hashBytes(await fs.readFile(absoluteFile));
+      let entry: ManifestPhoto | undefined;
+      for (const manifest of [localManifest, remoteManifest]) {
+        const known = manifest?.photos[id];
+        if (known?.source !== source || !await reuseImages(known, publicDir, remote)) continue;
+        entry = known;
+        reusedPhotos += 1;
+        break;
+      }
+      entry ??= await processPhoto(absoluteFile, source, id.slice(0, -path.extname(id).length));
+      manifestPhotos[id] = entry;
+      const { palette, width, height } = entry;
+      const address = (kind: ImageKind) => `${entry.images[kind].path}?v=${entry.images[kind].hash.slice(0, 8)}`;
 
       completedPhotos += 1;
       const elapsedSeconds = (Date.now() - startedAt) / 1000;
@@ -645,44 +554,62 @@ async function main() {
       console.log(`[${String(completedPhotos).padStart(String(totalPhotos).length, '0')} / ${totalPhotos}] ${slug}/${relativeFile} · ~${remainingSeconds}s remaining`);
 
       return {
-        id: normalizeSlash(`${slug}/${relativeFile}`),
+        id,
+        key: keys[index],
         gallery: slug,
-        src: fullRelative,
-        thumbSrc: thumbRelative,
-        previewSrc: previewRelative,
-        dominantColor,
+        src: address('full'),
+        thumbSrc: address('thumbs'),
+        previewSrc: address('previews'),
+        socialSrc: address('social'),
+        dominantColor: palette[0] ?? '#dfe8ff',
         palette,
-        alt: metadata.alt ?? titleize(baseName),
-        width: dimensions.width ?? 1600,
-        height: dimensions.height ?? 1200,
-        createdAt: stat.mtime.toISOString(),
+        alt: photoTitle(relativeFile, metadata),
+        width,
+        height,
         metadata,
         year: metadata.takenOn ? String(metadata.takenOn).slice(0, 4) : ''
       };
     });
 
-    const validPhotos = photos.filter((photo): photo is NonNullable<typeof photo> => Boolean(photo));
     galleries.push({
       slug,
       title: config.title ?? titleize(slug),
       description: config.description ?? '',
-      cover: config.cover ? `content/galleries/${slug}/${config.cover}` : validPhotos[0]?.src ?? '',
+      cover: (photos.find((photo) => photo.id === `${slug}/${config.cover}`) ?? photos[0])?.id ?? '',
       date: config.date ?? '',
       location: config.location ?? '',
       country: config.country ?? '',
       featured: config.featured ?? false,
-      photos: validPhotos
+      photos
     });
   }
 
-  galleries.sort((a, b) => Number(b.featured) - Number(a.featured) || a.title.localeCompare(b.title));
-  const allPhotos = galleries.flatMap((gallery) => gallery.photos.map((photo) => ({ ...photo, galleryTitle: gallery.title })));
+  const latest = (gallery: (typeof galleries)[number]) =>
+    gallery.photos.map((photo) => String(photo.metadata.takenOn ?? '')).sort().pop() ?? '';
+  galleries.sort((a, b) => compareRolls({ ...a, latest: latest(a) }, { ...b, latest: latest(b) }));
+  const photoCount = galleries.reduce((sum, gallery) => sum + gallery.photos.length, 0);
 
-  const source = `// This file is generated by scripts/generate-gallery.ts. Do not edit manually.\n\nexport type PhotoMetadata = {\n  alt?: string;\n  caption?: string;\n  location?: string;\n  country?: string;\n  takenOn?: string;\n  camera?: string;\n  lens?: string;\n  film?: string;\n  scanner?: string;\n  focalLength?: string;\n  aperture?: string;\n  shutterSpeed?: string;\n  iso?: string;\n  latitude?: number;\n  longitude?: number;\n  altitude?: string;\n  coordinateSource?: 'exif' | 'json' | 'geocoded';\n};\n\nexport type Photo = {\n  id: string;\n  gallery: string;\n  galleryTitle?: string;\n  src: string;\n  thumbSrc: string;\n  previewSrc: string;\n  dominantColor: string;\n  palette: string[];\n  alt: string;\n  width: number;\n  height: number;\n  createdAt: string;\n  metadata: PhotoMetadata;\n  year: string;\n};\n\nexport type Gallery = {\n  slug: string;\n  title: string;\n  description: string;\n  cover: string;\n  date: string;\n  location: string;\n  country: string;\n  featured: boolean;\n  photos: Photo[];\n};\n\nexport const galleries = ${JSON.stringify(galleries, null, 2)} satisfies Gallery[];\nexport const allPhotos = ${JSON.stringify(allPhotos, null, 2)} satisfies Photo[];\n`;
+  const output = `// This file is generated by scripts/generate-gallery.ts. Do not edit manually.
 
-  await fs.writeFile(outputFile, source);
+import type { Gallery, Photo } from '../lib/types';
+export type { Gallery, Photo, PhotoMetadata } from '../lib/types';
+
+export const galleries: Gallery[] = ${JSON.stringify(galleries, null, 2)};
+
+export const allPhotos: Photo[] = galleries.flatMap((gallery) =>
+  gallery.photos.map((photo) => ({ ...photo, galleryTitle: gallery.title })));
+`;
+
+  const manifest: Manifest<GeocodeCacheEntry> = {
+    pipeline: PIPELINE,
+    commit: process.env.CF_PAGES_COMMIT_SHA ?? '',
+    photos: manifestPhotos,
+    places: geocodeCache
+  };
+  await fs.writeFile(outputFile, output);
+  await fs.writeFile(manifestFile, JSON.stringify(manifest));
   const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
-  console.log(`Generated ${galleries.length} galleries and ${allPhotos.length} photos in ${elapsed}s.`);
+  console.log(`Generated ${galleries.length} galleries and ${photoCount} photos in ${elapsed}s (${reusedPhotos} reused, ${photoCount - reusedPhotos} processed).`);
 }
 
 main().catch((error) => {

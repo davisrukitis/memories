@@ -5,7 +5,8 @@ export type Route =
   | { name: 'all' }
   | { name: 'collections' }
   | { name: 'favorites' }
-  | { name: 'gallery'; slug: string };
+  | { name: 'admin' }
+  | { name: 'gallery'; slug: string; photoKey?: string };
 
 export function parseRoute(pathname = window.location.pathname): Route {
   const clean = (stripBase(pathname).replace(/\/$/, '') || '/');
@@ -13,8 +14,15 @@ export function parseRoute(pathname = window.location.pathname): Route {
   if (clean === '/all') return { name: 'all' };
   if (clean === '/collections') return { name: 'collections' };
   if (clean === '/favorites') return { name: 'favorites' };
-  const match = clean.match(/^\/g\/([^/]+)$/);
-  if (match) return { name: 'gallery', slug: decodeURIComponent(match[1]) };
+  if (clean === '/admin') return { name: 'admin' };
+  const match = clean.match(/^\/g\/([^/]+)(?:\/([^/]+))?$/);
+  if (match) {
+    return {
+      name: 'gallery',
+      slug: decodeURIComponent(match[1]),
+      photoKey: match[2] && decodeURIComponent(match[2])
+    };
+  }
   return { name: 'home' };
 }
 

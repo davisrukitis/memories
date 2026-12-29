@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../generated/gallery-data';
 import { gsap, useGSAP } from '../lib/motion';
 
-export type FilterKey = 'camera' | 'lens' | 'year' | 'country';
+export type FilterKey = 'camera' | 'lens' | 'film' | 'year' | 'country';
 export type FilterState = Record<FilterKey, string>;
 
 type FilterBarProps = {
@@ -14,11 +14,12 @@ type FilterBarProps = {
 const labels: Record<FilterKey, string> = {
   camera: 'Camera',
   lens: 'Lens',
+  film: 'Film',
   year: 'Year',
   country: 'Country'
 };
 
-const keys: FilterKey[] = ['camera', 'lens', 'year', 'country'];
+const keys: FilterKey[] = ['camera', 'lens', 'film', 'year', 'country'];
 
 function readValue(photo: Photo, key: FilterKey) {
   if (key === 'year') return photo.year;
@@ -37,6 +38,7 @@ function matchesFiltersExcept(photo: Photo, filters: FilterState, ignoredKey: Fi
 export const emptyFilters: FilterState = {
   camera: '',
   lens: '',
+  film: '',
   year: '',
   country: ''
 };

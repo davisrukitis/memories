@@ -1,7 +1,5 @@
 export const site = {
-  name: 'Archive',
-  owner: 'Rukitis',
-  intro: 'A visual index of photographs.',
-  footer: 'A personal image archive.',
-  accent: '#0b63ff'
+  name: 'Dāvis R. — Personal Photo Archive',
+  url: 'https://gallery.rukitis.com',
+  repository: { owner: 'davisrukitis', name: 'memories', branch: 'main' }
 };

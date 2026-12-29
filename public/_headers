@@ -1,0 +1,6 @@
+# Image and asset addresses change whenever their contents do, so browsers can keep them.
+/generated/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Photo } from '../generated/gallery-data';
 import { appPath, assetPath } from '../lib/base';
+import { formatDate } from '../lib/dates';
 import { toggleFavoritePhotoId, useFavoritePhotoIds } from '../lib/favorites';
 import { gsap, useGSAP } from '../lib/motion';
 import { PhotoGlobe } from './PhotoGlobe';
@@ -16,40 +17,6 @@ type MetadataRow = {
   label: string;
   value: string;
 };
-
-function formatDate(value?: string) {
-  if (!value) return 'Unknown';
-
-  const exactDate = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (exactDate) {
-    const [, year, month, day] = exactDate;
-    const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-    if (!Number.isNaN(parsed.valueOf())) {
-      return new Intl.DateTimeFormat('en-GB', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'UTC'
-      }).format(parsed);
-    }
-  }
-
-  const monthOnly = value.match(/^(\d{4})-(\d{2})$/);
-  if (monthOnly) {
-    const [, year, month] = monthOnly;
-    const parsed = new Date(Date.UTC(Number(year), Number(month) - 1, 1));
-    if (!Number.isNaN(parsed.valueOf())) {
-      return new Intl.DateTimeFormat('en-GB', {
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'UTC'
-      }).format(parsed);
-    }
-  }
-
-  if (/^\d{4}$/.test(value)) return value;
-  return 'Unknown';
-}
 
 function dms(value: number, axis: 'lat' | 'lon') {
   const absolute = Math.abs(value);
@@ -125,8 +92,7 @@ export function PhotoLightbox({ photos, index, onIndexChange, onClose }: PhotoLi
   }, [photo.id]);
 
   const sharePhoto = useCallback(async () => {
-    const url = new URL(appPath(`/g/${encodeURIComponent(photo.gallery)}`), window.location.origin);
-    url.searchParams.set('photo', photo.id);
+    const url = new URL(appPath(`/g/${encodeURIComponent(photo.gallery)}/${photo.key}`), window.location.origin);
     const shareData = {
       title: `${photo.alt} — Rukitis Archive`,
       text: photo.metadata.caption || `A photograph from ${photo.galleryTitle ?? photo.gallery}.`,
