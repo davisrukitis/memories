@@ -28,7 +28,7 @@ function validDateParts(year: number, month: number, day: number) {
  *
  * EXIF Date objects remain exact YYYY-MM-DD dates.
  */
-export function dateToIso(value: unknown): string | undefined {
+export function dateToIso(value: unknown, strict = false): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
 
   if (value instanceof Date && !Number.isNaN(value.valueOf())) {
@@ -88,10 +88,15 @@ export function dateToIso(value: unknown): string | undefined {
     return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
 
+  if (strict) return undefined;
+
   // A note such as "circa 2025" still safely resolves to the known year only.
   const containedYear = raw.match(/\b(\d{4})\b/);
   return containedYear?.[1];
 }
+
+/** For dates typed by hand: a misspelled month is an error, not just a year. */
+export const typedDate = (value: unknown) => dateToIso(value, true);
 
 export function formatDate(value?: string) {
   if (!value) return 'Unknown';

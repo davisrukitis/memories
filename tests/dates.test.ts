@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dateToIso, formatDate } from '../src/lib/dates';
+import { dateToIso, formatDate, typedDate } from '../src/lib/dates';
 
 test('dateToIso keeps only the precision it is given', () => {
   assert.equal(dateToIso('2025'), '2025');
@@ -10,6 +10,13 @@ test('dateToIso keeps only the precision it is given', () => {
   assert.equal(dateToIso('Dec 2025'), '2025-12');
   assert.equal(dateToIso('nonsense'), undefined);
   assert.equal(dateToIso(''), undefined);
+  assert.equal(dateToIso('circa 2025'), '2025');
+});
+
+test('typedDate refuses what it cannot fully read, so a typo is noticed', () => {
+  assert.equal(typedDate('June 2026'), '2026-06');
+  assert.equal(typedDate('Jnue 2026'), undefined);
+  assert.equal(typedDate('2026-13'), undefined);
 });
 
 test('formatDate writes dates the way the archive shows them', () => {

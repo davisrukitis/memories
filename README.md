@@ -4,7 +4,26 @@ A minimal, static personal photo archive built for a few hundred images rather t
 
 The visual system stays deliberately narrow: **white, black, `#0b63ff`**, Instrument Serif, Inter and JetBrains Mono. The main view is a dense square visual index; full-resolution files are only loaded when a photograph is opened.
 
-## What changed in this version
+## Add film
+
+Open [gallery.rukitis.com/admin](https://gallery.rukitis.com/admin).
+
+1. Drop the folder or zip from the lab. An order with several rolls is split by folder, and rolls already in the archive are left out.
+2. Fill in camera, lens, film and date once for the whole roll.
+3. Pick the first and the last frame of a place, then type the place. Repeat for the next one.
+4. Press Publish. The site is live a few minutes later, and the page says when.
+
+Click an existing roll on the same page to change its labels, its cover or remove frames. If the lab folder contains a `photos.json` or `gallery.json` in the format below, its labels are filled in automatically.
+
+**Signing in.** The page needs a GitHub key once per device; it links to a pre-filled form for making one. The key can only write to this repository, and stays in that browser. To cut off a lost device, delete the key in GitHub under Settings, Developer settings, Personal access tokens.
+
+Every publish is one commit, so anything can be undone with `git revert`. Scans larger than 2000 px are resized to 2000 px in the browser, which also drops their EXIF.
+
+### Growing later
+
+GitHub recommends keeping a repository under 1 GB. The upload page shows how much is used; a roll takes about 20 MB. When space runs out, move the photographs to Cloudflare R2: replace `src/admin/github.ts`, the only file that stores anything, and let `scripts/generate-gallery.ts` read from the bucket.
+
+## Overview
 
 - Added a local `/favorites` archive generated from the visitor's liked photograph IDs. `Favorites XX` appears directly under Full archive and Collections and updates immediately.
 - Rebuilt gallery hover motion with direct GSAP transforms: a dominant-color veil grows from the pointer while the photograph drifts by only a few pixels through `quickTo()`.
@@ -27,10 +46,10 @@ The visual system stays deliberately narrow: **white, black, `#0b63ff`**, Instru
 - `/` shows every photograph across every collection.
 - `/g/<gallery-slug>` gives any emphasized collection its own shareable page.
 - `/collections` is a quiet index of those separate collections.
-- Filters for **Camera, Lens, Year and Country**.
+- Filters for **Camera, Lens, Film, Year and Country**.
 - Build-time EXIF reading where metadata exists.
 - Manual metadata through `photos.json` or per-image sidecar JSON files.
-- A custom white lightbox with progressive preview loading, metadata, keyboard navigation, touch swiping and shareable `?photo=` URLs.
+- A custom white lightbox with progressive preview loading, metadata, keyboard navigation, touch swiping and shareable `/g/<roll>/<photo>` pages with link previews.
 - A non-interactive, light geographic globe below the metadata showing only the active photograph location when coordinates exist.
 - GSAP handles interface motion; there are no decorative CSS transition systems.
 
@@ -44,12 +63,15 @@ npm run dev
 Production check:
 
 ```bash
+npm test
 npm run build
 ```
 
-## Add photographs
+Images that did not change are copied from the live site instead of being processed again (`scripts/reuse.ts`). Set `GALLERY_REUSE=0` to process everything locally.
 
-Create folders inside:
+## Add photographs by hand
+
+The upload page writes the same files described here. To do it manually, create folders inside:
 
 ```text
 public/content/galleries/
@@ -156,6 +178,8 @@ gallery defaults
 → image.ext.json sidecar
 ```
 
+EXIF written by a film scanner is ignored, because it names the scanner as the camera and the scan date as the date taken.
+
 This means iPhone/JPEG photographs can use their embedded EXIF automatically, while analog scans can be described manually without changing application code.
 
 Supported metadata fields:
@@ -260,7 +284,7 @@ The gallery handles common web image formats directly and generates WebP thumbna
 
 ## Site identity
 
-Edit:
+The address and the repository are in:
 
 ```text
 src/site.ts
@@ -274,15 +298,11 @@ The default palette is defined in `src/styles.css`:
 --blue: #0b63ff;
 ```
 
-## Deploying to `scrapbook.rukitis.com` or `gallery.rukitis.com`
+## Deploying
 
-The included GitHub Pages workflow builds the static site on every push to `main`.
+Cloudflare Pages builds every push to `main` with `npm run build` and serves `dist/` at `gallery.rukitis.com`. Other branches get a preview address.
 
-For a custom subdomain, configure the custom domain in the repository's GitHub Pages settings and use `BASE_PATH=/` for the build. The current workflow uses the repository-name base path so it also works as a normal GitHub Pages project site before a custom domain is attached.
-
-## Demo content
-
-The two included demo collections and their metadata exist only so the grid, filters, lightbox and globe can be previewed immediately. Replace the folders inside `public/content/galleries/` with your own archive.
+`scripts/write-pages.ts` writes a real HTML file for every roll and photograph, so links open normally and show the right picture in chats. `public/_headers` lets browsers keep images for a year; their addresses change whenever the image does.
 
 ## Slow connections and loading states
 

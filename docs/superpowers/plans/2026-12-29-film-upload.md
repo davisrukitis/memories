@@ -26,8 +26,8 @@
 
 ## Tasks
 
-- [ ] **1. Shared rules and generator.** `src/lib/dates.ts` (`dateToIso`, `formatDate`), `src/lib/photos.ts` (`frameNumber`, `photoTitle`, `photoKey`, `isScanner`, `compareRolls`), `scripts/reuse.ts` (`loadManifest`, `reuseImages`), `scripts/generate-gallery.ts`, Film in `FilterBar`. Tests: `tests/dates.test.ts`, `tests/photos.test.ts`, `tests/reuse.test.ts`.
-- [ ] **2. Pages and caching.** `scripts/write-pages.ts` (`renderPage`), `/g/<roll>/<photo>` route, share button, `public/_headers`. Tests: `tests/pages.test.ts`; check statuses with the Pages emulator.
-- [ ] **3. Upload logic.** `src/admin/roll.ts` (`rollFromFiles`, `rollToFiles`), `intake.ts` (`groupScans`, `readDrop`), `resize.ts`, `github.ts` (`createGitHub`). Tests: `tests/roll.test.ts` round-trips all existing rolls without changing a label; `tests/intake.test.ts`; `tests/github.test.ts` with a fake GitHub.
-- [ ] **4. Upload interface.** `src/admin/AdminPage.tsx`, `RollEditor.tsx`, `admin.css`.
-- [ ] **5. Finish.** Browser run-through on desktop and phone with GitHub faked, README, remove `.github/workflows/deploy.yml`, review.
+- [x] **1. Shared rules and generator.** `src/lib/dates.ts` (`dateToIso`, `formatDate`), `src/lib/photos.ts` (`frameNumber`, `photoTitle`, `photoKey`, `isScanner`, `compareRolls`), `scripts/reuse.ts` (`loadManifest`, `reuseImages`), `scripts/generate-gallery.ts`, Film in `FilterBar`. Tests: `tests/dates.test.ts`, `tests/photos.test.ts`, `tests/reuse.test.ts`.
+- [x] **2. Pages and caching.** `scripts/write-pages.ts` (`renderPage`), `/g/<roll>/<photo>` route, share button, `public/_headers`. Tests: `tests/pages.test.ts`; check statuses with the Pages emulator.
+- [x] **3. Upload logic.** `src/admin/roll.ts` (`rollFromFiles`, `rollToFiles`), `intake.ts` (`groupScans`, `readDrop`), `resize.ts`, `github.ts` (`createGitHub`). Tests: `tests/roll.test.ts` round-trips all existing rolls without changing a label; `tests/intake.test.ts`; `tests/github.test.ts` with a fake GitHub.
+- [x] **4. Upload interface.** `src/admin/AdminPage.tsx`, `RollEditor.tsx`, `admin.css`.
+- [x] **5. Finish.** Browser run-through on desktop and phone with GitHub faked, README, remove `.github/workflows/deploy.yml`, review.

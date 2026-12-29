@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { allPhotos, galleries, type Gallery, type Photo } from './generated/gallery-data';
 import { ArchiveGrid, openArchivePhoto } from './components/ArchiveGrid';
 import { emptyFilters, FilterBar, type FilterKey, type FilterState } from './components/FilterBar';
@@ -7,6 +7,8 @@ import { appPath, assetPath } from './lib/base';
 import { useFavoritePhotoIds } from './lib/favorites';
 import { gsap, useGSAP } from './lib/motion';
 import { navigate, parseRoute, type Route } from './lib/routes';
+
+const AdminPage = lazy(() => import('./admin/AdminPage'));
 
 /** A shared photograph link opens its roll with that photograph on top. */
 function openSharedPhoto(route: Route) {
@@ -332,6 +334,7 @@ function CollectionsPage() {
 
 export default function App() {
   const route = useRoute();
+  if (route.name === 'admin') return <Suspense fallback={null}><AdminPage /></Suspense>;
   if (route.name === 'gallery') return <GalleryPage slug={route.slug} />;
   if (route.name === 'collections') return <CollectionsPage />;
   if (route.name === 'favorites') return <FavoritesPage />;
