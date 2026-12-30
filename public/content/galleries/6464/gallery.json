@@ -1,0 +1,16 @@
+{
+  "title": "6464",
+  "description": "A November 2025 roll photographed in Riga.",
+  "location": "Riga, Latvia",
+  "date": "November 2025",
+  "featured": false,
+  "cover": "RR (1).jpg",
+  "defaults": {
+    "location": "Riga",
+    "country": "Latvia",
+    "takenOn": "2025-11",
+    "camera": "Zenit 11",
+    "lens": "Helios 44-M f/2",
+    "film": "Kentmere 200"
+  }
+}
