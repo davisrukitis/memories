@@ -4,5 +4,11 @@
   "location": "Italy",
   "date": "June 2026",
   "featured": false,
-  "cover": "RR (1).jpg"
+  "cover": "RR (16).jpg",
+  "defaults": {
+    "country": "Italy",
+    "takenOn": "2026-06",
+    "camera": "Ricoh LX-55w",
+    "film": "Fujifilm 200"
+  }
 }
