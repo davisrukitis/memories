@@ -1,0 +1,15 @@
+{
+  "title": "0149DR",
+  "description": "A June 2026 roll photographed in Rīga.",
+  "location": "Latvia",
+  "date": "June 2026",
+  "featured": false,
+  "cover": "RR (1).jpg",
+  "defaults": {
+    "location": "Rīga",
+    "country": "Latvia",
+    "takenOn": "2026-06",
+    "camera": "Konica Genba Kantoku 28WB",
+    "film": "APX 400"
+  }
+}
